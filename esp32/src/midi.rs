@@ -171,8 +171,11 @@ pub fn start(
             let mut send = |o: Out| {
                 let mut buf = [0u8; 6];
                 let n = o.encode(&mut buf, cfg.off_vel0);
-                if let Err(e) = uart.write(&buf[..n]) {
-                    log::warn!("MIDI message not sent: {e}");
+                // A release has no bytes.
+                if n > 0 {
+                    if let Err(e) = uart.write(&buf[..n]) {
+                        log::warn!("MIDI message not sent: {e}");
+                    }
                 }
                 match o {
                     Out::Realtime(CLOCK) => status.pulses += 1,
@@ -612,7 +615,7 @@ fn to_dmx(dmx: &Queue<DmxMsg>, c: &ScenesConfig, o: Out) {
     };
     let msg = match o {
         Out::NoteOn { ch, note, .. } => preset(ch, note).map(DmxMsg::On),
-        Out::NoteOff { ch, note } => preset(ch, note).map(DmxMsg::Off),
+        Out::NoteOff { ch, note } | Out::Release { ch, note } => preset(ch, note).map(DmxMsg::Off),
         _ => None,
     };
     if let Some(m) = msg {

@@ -57,6 +57,8 @@ pub enum DmxMsg {
     Fired(Event, u8),
     /// The page tests a preset.
     Test(u8),
+    /// The page stops the look of a preset.
+    Clear(u8),
     /// The fog button of the page.
     Fog,
     /// The page aims a head by hand.
@@ -330,6 +332,7 @@ async fn run(task: Task) {
                     DmxMsg::Off(p) => lights.off(p, now_ms),
                     DmxMsg::Fired(e, p) => lights.fired(&show, e, p, now_ms),
                     DmxMsg::Test(p) => lights.test(&show, p, now_ms),
+                    DmxMsg::Clear(p) => lights.clear(p),
                     DmxMsg::Fog => lights.fog(now_ms),
                     DmxMsg::Aim { fixture, pan, tilt } => lights.aim(fixture, pan, tilt, now_ms),
                     DmxMsg::Beat {

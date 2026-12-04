@@ -174,7 +174,7 @@ input.num.text{width:150px;text-align:left}
 .live .big{min-width:96px;height:44px;border-radius:8px;border:1px solid var(--border);background:#1b1b2e;color:var(--text);font-weight:700;letter-spacing:1px;font-size:14px;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 .live .big.on{background:var(--danger);border-color:var(--danger);color:#fff}
 .live .now{display:flex;flex-wrap:wrap;gap:6px;align-items:center;color:var(--muted);font-size:11px}
-.live .now .chip{cursor:default}
+.live .now .chip{cursor:pointer}
 /* look editor */
 #lookedit select,#p-dmx select{background:#1c1c2c;color:var(--text);border:1px solid var(--border);border-radius:5px;padding:1px 4px;font:inherit;font-size:12px}
 .editor{margin:-4px 0 14px;padding:12px;border:1px solid var(--accent);border-radius:8px;background:#0b1820}
@@ -449,7 +449,7 @@ body.busy #lvs{display:none!important}
   <div class="fader" title="The master level of all lights."><b>MASTER</b><input id="ltmaster" type="range" min="0" max="255" value="255"><span id="ltpct" class="num">100%</span></div>
   <button id="ltstrobe" class="big" title="Hold to strobe all lights.">STROBE</button>
   <button id="ltfog" class="big" title="Run the fog machine once.">FOG</button>
-  <div id="ltlayers" class="now" title="The looks that play now."></div>
+  <div id="ltlayers" class="now" title="The looks that play now. Click a look to stop it."></div>
 </div>
 <div id="lvs">
   <div class="lvh"><b id="lvtier">-</b><span><span id="lvbpm" class="mono">-</span> BPM</span><a href="#live">Exit</a></div>
@@ -1331,7 +1331,7 @@ const ADVANCE = [1, 2, 4, 8, 16, 32];
 const SCENE_EVENTS = ['intro', 'groove', 'build', 'drop', 'break', 'outro', 'beat', 'downbeat', 'phrase_change',
   'fill', 'stop', 'play', 'track_load', 'master_change', 'bass_cut', 'bass_return'];
 let sceneEvents = null;
-const DECAY_BEATS = [[0.25, '¼'], [0.5, '½'], [1, '1'], [2, '2'], [4, '4'], [8, '8']];
+const DECAY_BEATS = [[0.125, '⅛'], [0.25, '¼'], [0.5, '½'], [1, '1'], [2, '2'], [4, '4'], [8, '8']];
 const ROW_MAX = 16;
 const EXTRA_BASE = 32; // a row entry of 32 and up is scenes.extra[entry - 32]
 let scenes = null, sceneSel = new Set(), sceneAnchor = null, scenePending = false;
@@ -1339,7 +1339,7 @@ const sceneDraft = {}; // the settings of the rows without presets
 const sceneRowEls = new Map();
 
 const SCENE_RHYTHM = ['beat', 'downbeat', 'phrase_change', 'fill'];
-const HOLD_BEATS = [[0, '—'], [0.25, '¼'], [0.5, '½'], [1, '1'], [2, '2'], [4, '4'], [8, '8']];
+const HOLD_BEATS = [[0, '—'], [0.125, '⅛'], [0.25, '¼'], [0.5, '½'], [1, '1'], [2, '2'], [4, '4'], [8, '8']];
 let holdPop = null; // { ev, pos }: the row entry that has its hold popover open
 let lookOpen = null; // the preset whose look the editor shows
 
@@ -2541,7 +2541,14 @@ function renderLayers() {
   const key = dmxLast && scenes ? on.map((i) => i + (scenes.labels[i] || '') + (lookColor(i) || '')).join('|') + '/' + on.length : '';
   if (key !== layerKey) {
     layerKey = key;
-    $('ltlayers').replaceChildren(h('span', null, on.length ? 'NOW' : 'No look plays'), ...on.map((i) => sceneChip(i, true)));
+    // A click stops a look that stays on, for example a test look or a look after a lost note off.
+    const chip = (i) => {
+      const c = sceneChip(i, true);
+      c.title = 'Click to stop this look.';
+      c.addEventListener('click', () => send({ type: 'dmx_clear', preset: i }));
+      return c;
+    };
+    $('ltlayers').replaceChildren(h('span', null, on.length ? 'NOW' : 'No look plays'), ...on.map(chip));
     if (dmxLast && dmxLast.artnet) $('ltlayers').append(h('span', null, '+ ' + (SOURCE_NAME[dmxLast.source] || 'Art-Net')));
   }
   strobeClass();
