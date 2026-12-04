@@ -122,6 +122,11 @@ impl Lights {
         }
     }
 
+    /// The page stops the look of a preset. The layer goes away, also a test look.
+    pub fn clear(&mut self, preset: u8) {
+        self.layers.retain(|l| l.preset != preset);
+    }
+
     /// An event of the scenes fired a preset.
     pub fn fired(&mut self, show: &Show, event: Event, preset: u8, now_ms: u64) {
         if event.is_phrase_event() {
@@ -551,6 +556,18 @@ mod tests {
         let f = frame(&mut l, &s, 400);
         assert_eq!((f[1], f[3]), (255, 0));
         assert_eq!(l.layers().collect::<Vec<_>>(), [0]);
+    }
+
+    #[test]
+    fn clear_removes_a_scene_look_and_a_test_look() {
+        let s = show();
+        let mut l = Lights::default();
+        l.on(0, 0);
+        l.test(&s, 1, 100);
+        l.clear(1);
+        assert_eq!(l.layers().collect::<Vec<_>>(), [0]);
+        l.clear(0);
+        assert_eq!(l.layers().count(), 0);
     }
 
     #[test]

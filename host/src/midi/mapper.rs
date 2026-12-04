@@ -1021,7 +1021,7 @@ fn scene_to_dmx(dmx: Option<&DmxTx>, c: &ScenesConfig, o: Out) {
     };
     let msg = match o {
         Out::NoteOn { ch, note, .. } => preset(ch, note).map(DmxMsg::On),
-        Out::NoteOff { ch, note } => preset(ch, note).map(DmxMsg::Off),
+        Out::NoteOff { ch, note } | Out::Release { ch, note } => preset(ch, note).map(DmxMsg::Off),
         _ => None,
     };
     if let Some(m) = msg {

@@ -39,6 +39,10 @@ pub enum Out {
     Cc { ch: u8, num: u8, val: u8 },
     /// A program change. The channel is 0-based, and the program is 0 to 127.
     Program { ch: u8, prog: u8 },
+    /// The scenes end a note without a MIDI message. A newer note on replaces the note on a
+    /// controller that shows one preset at a time. A receiver with layers, such as the DMX
+    /// engine, ends the note. The channel is 0-based.
+    Release { ch: u8, note: u8 },
 }
 
 impl Out {
@@ -76,6 +80,7 @@ impl Out {
                 *buf = [0xC0 | (ch & 0x0f), prog & 0x7f, 0, 0, 0, 0];
                 2
             }
+            Out::Release { .. } => 0,
         }
     }
 }
@@ -91,5 +96,11 @@ mod tests {
         assert_eq!(&buf[..n], &[0xC2, 11]);
         let n = Out::Program { ch: 2, prog: 200 }.encode(&mut buf, true);
         assert_eq!(&buf[..n], &[0xC2, 72]);
+    }
+
+    #[test]
+    fn release_sends_no_midi() {
+        let mut buf = [0u8; 6];
+        assert_eq!(Out::Release { ch: 2, note: 11 }.encode(&mut buf, true), 0);
     }
 }

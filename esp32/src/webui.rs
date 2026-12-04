@@ -9,6 +9,7 @@
 //! With the `dmx` feature, the firmware also sends the capability `dmx` and the status field
 //! `dmx`. `GET /show` gives the DMX show as JSON, and `POST /show` replaces it. The commands
 //! `dmx_live`, `dmx_fog`, `dmx_aim` and `dmx_blackout` set the live controls. They get no reply.
+//! `dmx_clear` (`preset`) stops the look of a preset. It gets no reply.
 //!
 //! The `dmx` feature also gives the light autopilot: the capability `auto` and the status field
 //! `auto`. The command `auto_pin` pins a tier, and `auto_try` tries one move. They get no reply.
@@ -929,6 +930,15 @@ fn command(
                 String::new()
             }
             _ => error("The command needs master and strobe"),
+        },
+        // A full queue drops the clear. The page can send it again.
+        #[cfg(feature = "dmx")]
+        Some("dmx_clear") => match cmd["preset"].as_u64().filter(|p| *p < 32) {
+            Some(p) => {
+                let _ = dmx_q.send_back(DmxMsg::Clear(p as u8), 0);
+                String::new()
+            }
+            None => error("The command needs a preset below 32"),
         },
         // A full queue drops the fog. The page can send it again.
         #[cfg(feature = "dmx")]

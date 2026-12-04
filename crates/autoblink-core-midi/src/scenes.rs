@@ -756,18 +756,29 @@ impl Scenes {
         self.fired.push((row.event, row.presets[usize::from(step)]));
         let ch = cfg.channel;
         let note = cfg.note(row.presets[usize::from(step)]);
+        // With one preset at a time, the new note on replaces the old note on the controller.
+        // The controller can drop a note on that comes right after a note off. Thus the old note
+        // gets a release and no note off.
+        let one = cfg.one_at_a_time;
+        let end = |c: u8, n: u8| {
+            if one {
+                Out::Release { ch: c, note: n }
+            } else {
+                Out::NoteOff { ch: c, note: n }
+            }
+        };
         // A flash of the same note stays on. The new flash replaces its off time.
-        // With one preset at a time, a flash of a different note ends before the new note starts.
+        // With one preset at a time, a flash of a different note ends with the new note.
         let held = self.held;
         self.flashes.retain(|&(_, c, n)| {
             if (c, n) == (ch, note) {
                 return false;
             }
-            if !cfg.one_at_a_time {
+            if !one {
                 return true;
             }
             if held != Some((c, n)) {
-                out(Out::NoteOff { ch: c, note: n });
+                out(end(c, n));
             }
             false
         });
@@ -778,7 +789,7 @@ impl Scenes {
         };
         // A note off before a note on of the same note makes the light go out for a moment.
         if let Some(p) = prev.filter(|&p| p != (ch, note)) {
-            out(Out::NoteOff { ch: p.0, note: p.1 });
+            out(end(p.0, p.1));
         }
         out(Out::NoteOn { ch, note, vel: 127 });
         let hold = row.holds.get(usize::from(step)).copied().unwrap_or(0.0);
@@ -788,10 +799,7 @@ impl Scenes {
             return;
         }
         match row.gate {
-            Gate::Pulse => {
-                out(Out::NoteOff { ch, note });
-                self.restore_held(cfg, out);
-            }
+            Gate::Pulse => self.end_note(cfg, ch, note, out),
             Gate::Hold => self.held = Some((ch, note)),
             Gate::Flash => {
                 let ms = match row.decay {
@@ -814,19 +822,25 @@ impl Scenes {
     /// Sends the note off of each flash that ended. A note that a hold row keeps on stays on.
     fn tick(&mut self, cfg: &ScenesConfig, now_ms: u64, out: &mut impl FnMut(Out)) {
         let held = self.held;
+        let restore = self.restore_note(cfg);
         let mut ended = false;
         self.flashes.retain(|&(t, ch, note)| {
             if t > now_ms {
                 return true;
             }
             if held != Some((ch, note)) {
-                out(Out::NoteOff { ch, note });
+                // The note that comes back replaces the flash on the controller.
+                out(if restore.is_some() {
+                    Out::Release { ch, note }
+                } else {
+                    Out::NoteOff { ch, note }
+                });
                 ended = true;
             }
             false
         });
-        if ended {
-            self.restore_held(cfg, out);
+        if let Some((ch, note)) = restore.filter(|_| ended) {
+            out(Out::NoteOn { ch, note, vel: 127 });
         }
         for (i, e) in Event::ALL.into_iter().enumerate() {
             let c = &mut self.cursors[i];
@@ -839,12 +853,20 @@ impl Scenes {
             c.hold = None;
             let pending = std::mem::take(&mut c.pending);
             let step = std::mem::take(&mut c.pending_step);
-            if held != Some((ch, note)) {
-                out(Out::NoteOff { ch, note });
-            }
-            self.restore_held(cfg, out);
             // A scene row that is no longer the current scene drops its queued fire.
-            if pending && cfg.enabled && (e.is_overlay() || self.current == Some(e)) {
+            let fires = pending
+                && cfg.enabled
+                && cfg.row(e).is_some()
+                && (e.is_overlay() || self.current == Some(e));
+            if held == Some((ch, note)) {
+                // A hold row keeps the note on.
+            } else if fires && cfg.one_at_a_time {
+                // The note on of the queued fire replaces the note on the controller.
+                out(Out::Release { ch, note });
+            } else {
+                self.end_note(cfg, ch, note, out);
+            }
+            if fires {
                 if let Some(row) = cfg.row(e).filter(|r| step && r.advance > 0) {
                     let c = &mut self.cursors[i];
                     advance(c, row.order, row.presets.len() as u8, &mut self.rng);
@@ -854,10 +876,11 @@ impl Scenes {
         }
     }
 
-    /// Sends the held note again after an overlay went off. Only with one preset at a time.
-    fn restore_held(&self, cfg: &ScenesConfig, out: &mut impl FnMut(Out)) {
+    /// Returns the held note that comes back after an overlay goes off. Only with one preset at a
+    /// time.
+    fn restore_note(&self, cfg: &ScenesConfig) -> Option<(u8, u8)> {
         if !cfg.one_at_a_time {
-            return;
+            return None;
         }
         // A hold entry of a scene row is on too, and it shows the preset. Any newer held note
         // took its place in `held` when it fired.
@@ -868,8 +891,22 @@ impl Scenes {
             .filter(|(c, e)| c.hold.is_some() && !e.is_overlay())
             .max_by_key(|(c, _)| c.fired_ms)
             .and_then(|(c, _)| c.hold.map(|h| (h.1, h.2)));
-        if let Some((ch, note)) = self.held.or(hold) {
-            out(Out::NoteOn { ch, note, vel: 127 });
+        self.held.or(hold)
+    }
+
+    /// Ends an overlay note. When a held note comes back, its note on replaces the overlay on the
+    /// controller, so the overlay gets a release and no note off.
+    fn end_note(&self, cfg: &ScenesConfig, ch: u8, note: u8, out: &mut impl FnMut(Out)) {
+        match self.restore_note(cfg) {
+            Some((rc, rn)) => {
+                out(Out::Release { ch, note });
+                out(Out::NoteOn {
+                    ch: rc,
+                    note: rn,
+                    vel: 127,
+                });
+            }
+            None => out(Out::NoteOff { ch, note }),
         }
     }
 
@@ -1301,7 +1338,7 @@ mod tests {
                     note: 0,
                     vel: 127
                 },
-                Out::NoteOff { ch: 9, note: 0 },
+                Out::Release { ch: 9, note: 0 },
                 Out::NoteOn {
                     ch: 9,
                     note: 3,
@@ -1313,7 +1350,7 @@ mod tests {
     }
 
     #[test]
-    fn a_hold_on_each_beat_sends_the_note_off_before_the_next_note_on() {
+    fn with_one_preset_at_a_time_a_hold_row_sends_no_note_off_before_the_next_note() {
         let mut beat = row(Event::Beat, &[1, 2]);
         beat.gate = Gate::Hold;
         let cfg = cfg(vec![beat]);
@@ -1330,7 +1367,7 @@ mod tests {
                     note: 1,
                     vel: 127
                 },
-                Out::NoteOff { ch: 9, note: 1 },
+                Out::Release { ch: 9, note: 1 },
                 Out::NoteOn {
                     ch: 9,
                     note: 2,
@@ -1338,10 +1375,18 @@ mod tests {
                 },
             ]
         );
+        // The controller gets only the two note ons.
+        let mut midi = Vec::new();
+        for o in &out {
+            let mut buf = [0u8; 6];
+            let n = o.encode(&mut buf, true);
+            midi.extend_from_slice(&buf[..n]);
+        }
+        assert_eq!(midi, [0x99, 1, 127, 0x99, 2, 127]);
     }
 
     #[test]
-    fn a_long_flash_goes_off_before_the_next_note_and_never_after_it() {
+    fn a_long_flash_ends_at_the_next_note_and_never_goes_off_after_it() {
         let mut beat = row(Event::Beat, &[1, 2]);
         beat.gate = Gate::Flash;
         beat.decay = Decay::Beats(2.0);
@@ -1360,7 +1405,7 @@ mod tests {
                     note: 1,
                     vel: 127
                 },
-                Out::NoteOff { ch: 9, note: 1 },
+                Out::Release { ch: 9, note: 1 },
                 Out::NoteOn {
                     ch: 9,
                     note: 2,
@@ -1429,7 +1474,7 @@ mod tests {
                     note: 5,
                     vel: 127
                 },
-                Out::NoteOff { ch: 9, note: 5 },
+                Out::Release { ch: 9, note: 5 },
                 Out::NoteOn {
                     ch: 9,
                     note: 0,
@@ -1440,7 +1485,7 @@ mod tests {
                     note: 6,
                     vel: 127
                 },
-                Out::NoteOff { ch: 9, note: 6 },
+                Out::Release { ch: 9, note: 6 },
                 Out::NoteOn {
                     ch: 9,
                     note: 0,
@@ -1740,7 +1785,7 @@ mod tests {
         s.update(&c, 999, &input(0, 0, 30), &mut |o| out.push(o));
         assert!(out.is_empty());
         s.update(&c, 1000, &input(0, 0, 29), &mut |o| out.push(o));
-        assert_eq!(out[0], Out::NoteOff { ch: 9, note: 0 });
+        assert_eq!(out[0], Out::Release { ch: 9, note: 0 });
         assert_eq!(
             out[1],
             Out::NoteOn {
@@ -1860,10 +1905,42 @@ mod tests {
                     note: 7,
                     vel: 127
                 },
-                Out::NoteOff { ch: 9, note: 7 },
+                Out::Release { ch: 9, note: 7 },
                 Out::NoteOn {
                     ch: 9,
                     note: 3,
+                    vel: 127
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_queued_fire_at_the_hold_end_sends_no_restore_note_before_it() {
+        let mut intro = row(Event::Intro, &[0]);
+        intro.gate = Gate::Hold;
+        let mut beat = row(Event::Beat, &[1, 2]);
+        beat.holds = vec![2.0, 0.0];
+        let c = cfg(vec![intro, beat]);
+        let mut s = Scenes::default();
+        s.update(&c, 0, &input(0, 0, 32), &mut |_| {});
+        s.beat(&c, 0, 2, &mut |_| {});
+        s.beat(&c, 500, 3, &mut |_| {});
+        let mut out = Vec::new();
+        s.update(&c, 1000, &input(0, 0, 30), &mut |o| out.push(o));
+        assert_eq!(
+            out,
+            [
+                Out::Release { ch: 9, note: 1 },
+                Out::NoteOn {
+                    ch: 9,
+                    note: 2,
+                    vel: 127
+                },
+                Out::Release { ch: 9, note: 2 },
+                Out::NoteOn {
+                    ch: 9,
+                    note: 0,
                     vel: 127
                 },
             ]

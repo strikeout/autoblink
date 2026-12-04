@@ -27,7 +27,8 @@
 //! - `{type: "rescan"}` lists the MIDI ports and network interfaces again.
 //! - `{type: "dmx_live", master, strobe}` sets the live master (0 to 255) and the strobe hold of
 //!   the DMX engine. `{type: "dmx_fog"}` starts the fog. `{type: "dmx_aim", fixture, pan, tilt}`
-//!   aims a head (fixture 0 to 31). These commands get no reply. Without a DMX engine, they give
+//!   aims a head (fixture 0 to 31). `{type: "dmx_clear", preset}` stops the look of a preset.
+//!   These commands get no reply. Without a DMX engine, they give
 //!   an `error`. `scene_test` also shows the look of the preset on the engine. When a page that
 //!   set the strobe hold closes its socket, the server releases the hold.
 //! - `{type: "dmx_blackout", on}` holds the whole room dark. The server releases it, like the
@@ -627,6 +628,10 @@ enum Command {
     },
     #[serde(rename = "dmx_fog")]
     DmxFog,
+    #[serde(rename = "dmx_clear")]
+    DmxClear {
+        preset: u8,
+    },
     #[serde(rename = "dmx_aim")]
     DmxAim {
         fixture: u8,
@@ -868,6 +873,14 @@ async fn handle_command(shared: &Shared, text: &str, guard: &mut StrobeGuard) ->
                 .store(master.clamp(0.0, 255.0) as u8, Relaxed);
             dmx.live.strobe_hold.store(strobe, Relaxed);
             guard.held = strobe;
+            None
+        }
+        // A full channel drops the clear. The page can send it again.
+        Command::DmxClear { preset } => {
+            let Some(dmx) = &ctx.dmx else {
+                return Some(NO_DMX.into());
+            };
+            let _ = dmx.tx.try_send(crate::dmx::DmxMsg::Clear(preset));
             None
         }
         // A full channel drops the fog. The page can send it again.
@@ -1612,6 +1625,12 @@ mod tests {
         .await
         .unwrap();
         wait_for(&mut ws, "status", |v| v["dmx"]["layers"] == json!([0])).await;
+
+        // A click in the NOW strip stops the look.
+        ws.send(WsMessage::Text(r#"{"type":"dmx_clear","preset":0}"#.into()))
+            .await
+            .unwrap();
+        wait_for(&mut ws, "status", |v| v["dmx"]["layers"] == json!([])).await;
 
         ws.send(WsMessage::Text(r#"{"type":"dmx_fog"}"#.into()))
             .await
