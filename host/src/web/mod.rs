@@ -45,6 +45,10 @@
 //!   `{hot, start, end}` in ms; `hot` 0 is a memory cue, and `end` is set for a loop. Each
 //!   phrase is `{kind, start, end, fill}` in ms; `fill` is the start of the fill-in, or null.
 //!   The status field `wave` of a deck names the rekordbox ID that this route gives.
+//!   `energy` is the energy profile of the drop guess, one byte for each column. The route
+//!   leaves it out without a guess. `guess` gives the guessed phrases of a track without
+//!   phrases as `{kind, start, end}`. `kind` is a bucket event, for example `drop`. `start` and
+//!   `end` are columns of `energy`, and the column `end` is not in the phrase.
 //!
 //! HTTP, for the DMX show of the host:
 //! - `GET /show` gives the show as JSON (`autoblink_core_dmx::Show`).
@@ -392,6 +396,19 @@ struct WaveformBody<'a> {
     preview: &'a [u8],
     cues: Vec<CueBody>,
     phrases: Vec<PhraseBody>,
+    /// The energy profile of the drop guess, one byte for each column.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    energy: Option<&'a [u8]>,
+    /// The guessed phrases of a track without phrases. `start` and `end` are columns of `energy`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    guess: Option<Vec<GuessBody>>,
+}
+
+#[derive(Serialize)]
+struct GuessBody {
+    kind: autoblink_core_midi::scenes::Event,
+    start: usize,
+    end: usize,
 }
 
 #[derive(Serialize)]
@@ -412,13 +429,13 @@ struct CueBody {
 /// Gives the waveform preview and the cues of a deck. See the module documentation.
 async fn waveform_handler(Path(deck): Path<u8>, State(shared): State<Arc<Shared>>) -> Response {
     // Clone the Arc under the lock, and serialize after the lock is released.
-    let overview = shared
+    let (overview, drop_guess) = shared
         .ctx
         .dj_state
         .read()
         .devices
         .get(&deck)
-        .and_then(|d| d.overview.clone());
+        .map_or((None, None), |d| (d.overview.clone(), d.guess.clone()));
     let Some(o) = overview else {
         return StatusCode::NOT_FOUND.into_response();
     };
@@ -444,6 +461,16 @@ async fn waveform_handler(Path(deck): Path<u8>, State(shared): State<Arc<Shared>
                 fill: p.fill_ms,
             })
             .collect(),
+        energy: drop_guess.as_deref().map(|g| g.profile()),
+        guess: drop_guess
+            .as_deref()
+            .filter(|_| o.phrases.is_empty())
+            .map(|g| {
+                g.spans()
+                    .into_iter()
+                    .map(|(kind, start, end)| GuessBody { kind, start, end })
+                    .collect()
+            }),
     };
     match serde_json::to_string(&body) {
         Ok(json) => ([(header::CONTENT_TYPE, "application/json")], json).into_response(),
@@ -1267,6 +1294,34 @@ mod tests {
         assert_eq!(json["preview"][5], 6);
         assert_eq!(json["cues"][0]["end"], 900);
         assert_eq!(json["phrases"][0]["kind"], "INTRO");
+        // The preview of one column gives no guess, and a track with phrases gets no guess.
+        assert!(json.get("energy").is_none());
+        assert!(json.get("guess").is_none());
+
+        // A track without phrases gets the energy profile and the guessed phrases.
+        {
+            let mut st = state.write();
+            let mut d = crate::state::DeviceState::new(2);
+            d.rekordbox_id = 208;
+            st.devices.insert(2, d);
+            let preview: Vec<u8> = (0..64u8).flat_map(|c| [c * 3; 6]).collect();
+            st.set_overview(
+                2,
+                crate::state::TrackOverview {
+                    rekordbox_id: 208,
+                    preview,
+                    cues: Vec::new(),
+                    phrases: Vec::new(),
+                },
+            );
+        }
+        let resp = get("/waveform/2").await;
+        let json: serde_json::Value =
+            serde_json::from_str(resp.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        assert_eq!(json["energy"].as_array().map(Vec::len), Some(64));
+        assert_eq!(json["guess"][0]["start"], 0);
+        assert_eq!(json["guess"].as_array().unwrap().last().unwrap()["end"], 64);
+        assert_eq!(json["guess"][0]["kind"], "intro");
     }
 
     #[tokio::test(flavor = "multi_thread")]

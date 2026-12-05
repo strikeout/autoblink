@@ -45,7 +45,7 @@ use crate::settings::Settings;
 use crate::tracks::TrackData;
 use crate::State;
 use autoblink_core_dbserver::{phrase_status, PhraseKind, TrackOverview};
-use autoblink_core_midi::scenes::{SceneStatus, ScenesConfig};
+use autoblink_core_midi::scenes::{Event, SceneStatus, ScenesConfig};
 use autoblink_core_prolink::{Deck, PlayState};
 use esp_idf_svc::hal::delay::TickType;
 use esp_idf_svc::hal::task::queue::Queue;
@@ -56,8 +56,9 @@ use esp_idf_svc::http::server::{EspHttpConnection, Request};
 const INDEX_HTML_GZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/index.html.gz"));
 
 /// The firmware ignores a command that is longer than this.
-/// The scenes command is the longest command, about 1.5 KB with 16 rows. A row without holds leaves out the `holds` key.
-const MAX_COMMAND_LEN: usize = 3072;
+/// The scenes command is the longest command. A full rule table with tier rows is about 6 KB. A
+/// row without holds leaves out the `holds` key.
+const MAX_COMMAND_LEN: usize = 8192;
 
 /// The capabilities in the hello message.
 const CAPS: &[&str] = &[
@@ -205,19 +206,30 @@ pub fn start(
             .rsplit('/')
             .next()
             .and_then(|n| n.parse::<u8>().ok());
+        // The profile and the spans are small copies, so that the lock ends before the write.
         let overview = deck.and_then(|n| {
             let tracks = wave_state.tracks.0.lock().unwrap();
-            tracks.get(&n).and_then(|t| t.overview.clone())
+            let t = tracks.get(&n)?;
+            let o = t.overview.clone()?;
+            let g = t.guess.as_ref().map(|g| {
+                let spans = if o.phrases.is_empty() {
+                    g.spans()
+                } else {
+                    Vec::new()
+                };
+                (g.profile().to_vec(), spans)
+            });
+            Some((o, g))
         });
         match overview {
-            Some(o) => {
+            Some((o, g)) => {
                 // A page from the computer of the developer reads the waveform too (see `dev_origin`).
                 let headers = [
                     ("Content-Type", "application/json"),
                     ("Access-Control-Allow-Origin", "*"),
                 ];
                 let mut resp = req.into_response(200, None, &headers)?;
-                write_waveform(&mut resp, &o)
+                write_waveform(&mut resp, &o, g.as_ref())
             }
             None => req.into_status_response(404)?.write_all(b"no waveform"),
         }
@@ -772,12 +784,24 @@ where
 /// The preview has about 3600 bytes. As a `serde_json::Value`, it needs a large heap block. The
 /// heap of the ESP32 often does not have that block. Thus the function writes the preview as text
 /// in small chunks, with one buffer for all chunks.
-fn write_waveform<W: Write>(w: &mut W, o: &TrackOverview) -> Result<(), W::Error> {
+///
+/// `guess` holds the energy profile and the guessed phrases of the drop guess.
+fn write_waveform<W: Write>(
+    w: &mut W,
+    o: &TrackOverview,
+    guess: Option<&(Vec<u8>, Vec<(Event, usize, usize)>)>,
+) -> Result<(), W::Error> {
     #[derive(Serialize)]
     struct CueJson {
         hot: u8,
         start: u32,
         end: Option<u32>,
+    }
+    #[derive(Serialize)]
+    struct GuessJson {
+        kind: Event,
+        start: usize,
+        end: usize,
     }
     #[derive(Serialize)]
     struct SpanJson {
@@ -821,6 +845,18 @@ fn write_waveform<W: Write>(w: &mut W, o: &TrackOverview) -> Result<(), W::Error
     let _ = serde_json::to_writer(&mut tail, &cues);
     tail.extend_from_slice(br#","phrases":"#);
     let _ = serde_json::to_writer(&mut tail, &phrases);
+    if let Some((energy, spans)) = guess {
+        tail.extend_from_slice(br#","energy":"#);
+        let _ = serde_json::to_writer(&mut tail, energy);
+        if !spans.is_empty() {
+            let spans: Vec<GuessJson> = spans
+                .iter()
+                .map(|&(kind, start, end)| GuessJson { kind, start, end })
+                .collect();
+            tail.extend_from_slice(br#","guess":"#);
+            let _ = serde_json::to_writer(&mut tail, &spans);
+        }
+    }
     tail.push(b'}');
     w.write_all(&tail)
 }

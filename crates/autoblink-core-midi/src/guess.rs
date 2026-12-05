@@ -118,6 +118,34 @@ impl DropGuess {
     pub fn bucket_at(&self, frac: f64, prev: Option<Event>) -> Event {
         let n = self.profile.len();
         let i = ((frac.clamp(0.0, 1.0) * n as f64) as usize).min(n - 1);
+        self.bucket_col(i, prev)
+    }
+
+    /// The smoothed energy of each column, 0..=255. The page draws it and forecasts the tiers
+    /// from it.
+    pub fn profile(&self) -> &[u8] {
+        &self.profile
+    }
+
+    /// The runs of equal buckets over the track: (bucket, first column, end column). The end
+    /// column is not in the run. The runs cover all columns, in order.
+    pub fn spans(&self) -> Vec<(Event, usize, usize)> {
+        let mut out: Vec<(Event, usize, usize)> = Vec::new();
+        let mut prev = None;
+        for i in 0..self.profile.len() {
+            let e = self.bucket_col(i, prev);
+            prev = Some(e);
+            match out.last_mut() {
+                Some(last) if last.0 == e => last.2 = i + 1,
+                _ => out.push((e, i, i + 1)),
+            }
+        }
+        out
+    }
+
+    /// The bucket of column `i`. `prev` is the bucket that the guess gave last.
+    fn bucket_col(&self, i: usize, prev: Option<Event>) -> Event {
+        let n = self.profile.len();
         if i < self.first_mid {
             return Event::Intro;
         }
@@ -246,5 +274,21 @@ mod tests {
         let g = guess(&[(1200, 100)]);
         assert_eq!(g.profile.len(), PROFILE_LEN);
         assert!(g.profile.iter().all(|&e| e == 100));
+    }
+
+    #[test]
+    fn spans_cover_the_track_without_gaps() {
+        let g = guess(&[(50, 20), (150, 200), (150, 20), (200, 200), (50, 20)]);
+        let spans = g.spans();
+        assert_eq!(spans.first().map(|s| s.1), Some(0));
+        assert_eq!(spans.last().map(|s| s.2), Some(g.profile().len()));
+        assert!(spans
+            .windows(2)
+            .all(|w| w[0].2 == w[1].1 && w[0].0 != w[1].0));
+        assert!(spans.iter().any(|s| s.0 == Event::Drop));
+        for &(e, a, _) in &spans {
+            let prev = spans.iter().take_while(|s| s.1 < a).last().map(|s| s.0);
+            assert_eq!(g.bucket_col(a, prev), e);
+        }
     }
 }
