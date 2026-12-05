@@ -99,6 +99,8 @@ pub struct PilotStatus {
     pub pinned: Option<Tier>,
     pub moves: u32,
     pub drop_in_beats: Option<u16>,
+    /// The spot of each bin of the raw energy (`Night::spots`). It changes once each second.
+    pub spots: [u8; 32],
 }
 
 pub struct Pilot {
@@ -117,6 +119,9 @@ pub struct Pilot {
     last_moves: u32,
     /// The last phrase bucket. A repick without a phrase event uses it.
     phrase: Option<Event>,
+    /// The spots of the night and the time of their last update.
+    spots: [u8; 32],
+    spots_ms: Option<u64>,
     last_now: u64,
     last_bpm: f64,
     last_drop_at: Option<u64>,
@@ -138,6 +143,8 @@ impl Default for Pilot {
             last_strobe_ms: None,
             last_moves: 0,
             phrase: None,
+            spots: [50; 32],
+            spots_ms: None,
             last_now: 0,
             last_bpm: 0.0,
             last_drop_at: None,
@@ -262,7 +269,16 @@ impl Pilot {
             pinned: self.pin.map(|p| p.0),
             moves: self.last_moves,
             drop_in_beats,
+            spots: self.spots,
         }
+    }
+
+    /// The tier that the next phrase gets with this BPM and track energy. It gives the pin, or
+    /// the current tier after the hysteresis. It gives `None` before the first tick.
+    pub fn tier_now(&self, bpm: f64, track_energy: Option<u8>) -> Option<Tier> {
+        let cur = self.tier?;
+        let spot = self.night.spot(raw_energy(bpm, track_energy));
+        Some(self.pin.map_or_else(|| follow(cur, spot), |p| p.0))
     }
 
     pub fn tick(&mut self, auto: &Auto, input: &PilotInput, out: &mut impl FnMut(Action)) {
@@ -286,6 +302,13 @@ impl Pilot {
             self.move_plays = [0; MAX_MOVES];
         }
         let spot = self.night.spot(raw);
+        if self
+            .spots_ms
+            .is_none_or(|t| now.saturating_sub(t) >= 1000 || now < t)
+        {
+            self.spots_ms = Some(now);
+            self.spots = self.night.spots();
+        }
         let ev = input.events;
         let pin_tier = self.pin.map(|p| p.0);
         let drop_on = matches!(pin_tier, None | Some(Tier::Peak));
@@ -896,5 +919,37 @@ mod tests {
         );
         let later = 1000 + (64.0 * 60_000.0 / 90.0) as u64 + 1;
         assert_eq!(mask_of(&run(&mut p, &a, &input(later, &[]))), Some(0b01));
+    }
+
+    #[test]
+    fn tier_now_matches_the_next_phrase_tier() {
+        let a = Auto::default();
+        let mut p = Pilot::default();
+        assert_eq!(p.tier_now(118.0, None), None);
+        let mut i = input(1000, &[Event::Groove]);
+        i.bpm = 118.0;
+        run(&mut p, &a, &i);
+        assert_eq!(p.status().tier, Tier::Groove);
+        assert_eq!(p.tier_now(118.0, None), Some(Tier::Groove));
+        assert_eq!(p.tier_now(150.0, None), Some(Tier::Peak));
+        i.now_ms = 2000;
+        i.bpm = 150.0;
+        let v = run(&mut p, &a, &i);
+        assert!(v.iter().any(|x| matches!(
+            x,
+            Action::Energy {
+                tier: Tier::Peak,
+                ..
+            }
+        )));
+        p.pin(Some(Tier::Calm), 2000);
+        assert_eq!(p.tier_now(150.0, None), Some(Tier::Calm));
+    }
+
+    #[test]
+    fn status_gives_the_spots_of_the_night() {
+        let mut p = Pilot::default();
+        run(&mut p, &Auto::default(), &input(1000, &[]));
+        assert_eq!(p.status().spots, p.night().spots());
     }
 }

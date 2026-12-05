@@ -137,6 +137,16 @@ impl Night {
         (below / total * 100.0).round().clamp(0.0, 100.0) as u8
     }
 
+    /// The spot of the middle of each histogram bin. Entry `b` is the spot of the raw energy
+    /// `8 * b + 4`. The page uses it to forecast the tier of a coming phrase.
+    pub fn spots(&self) -> [u8; BINS] {
+        let mut s = [0; BINS];
+        for (b, v) in s.iter_mut().enumerate() {
+            *v = self.spot((8 * b + 4) as u8);
+        }
+        s
+    }
+
     /// The stored form: the version byte, then `now` and `prior` as u16 LE. It has no times.
     pub fn to_bytes(&self) -> [u8; NIGHT_BYTES] {
         let mut out = [0u8; NIGHT_BYTES];
@@ -270,5 +280,16 @@ mod tests {
             Night::from_bytes(&[1, 2, 3]).spot(128),
             Night::default().spot(128)
         );
+    }
+
+    #[test]
+    fn spots_follow_spot() {
+        let n = Night::default();
+        let spots = n.spots();
+        for (b, &v) in spots.iter().enumerate() {
+            assert_eq!(v, n.spot((8 * b + 4) as u8));
+        }
+        assert!(spots.windows(2).all(|w| w[0] <= w[1]));
+        assert!(spots[0] < spots[31]);
     }
 }

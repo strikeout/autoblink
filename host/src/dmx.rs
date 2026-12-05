@@ -120,6 +120,8 @@ pub struct AutoStatus {
     /// Bit i is 1 while `show.auto.moves[i]` runs.
     pub moves: u32,
     pub drop_in_beats: Option<u16>,
+    /// The spot of each bin of the raw energy, for the tier forecast of the page.
+    pub spots: [u8; 32],
 }
 
 impl AutoStatus {
@@ -131,6 +133,7 @@ impl AutoStatus {
             pinned: s.pinned,
             moves: s.moves,
             drop_in_beats: s.drop_in_beats,
+            spots: s.spots,
         }
     }
 }
