@@ -13,8 +13,9 @@
 //! channels. The thread puts the channels of each good frame into the input buffer. Without a
 //! DMX IN signal, the last Art-Net frame is the outside source (`artnet.rs`). The setting "DMX
 //! Mode" sets how the output uses the outside source and the box. In the mode Merge, a show with
-//! lights uses the HTP and LTP rules of `autoblink_core_dmx::Merge`. A show without lights uses
-//! HTP for each channel (`autoblink_core_ui::merge`).
+//! lights uses the rules of `autoblink_core_dmx::Merge`: the source Dimmer scales the box Dimmer,
+//! and the other channels use HTP or LTP. A show without lights uses HTP for each channel
+//! (`autoblink_core_ui::merge`).
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
@@ -670,7 +671,7 @@ fn run(
             }
             prev_sender = src.sender();
             let send = if mode == DmxMode::Merge && lit {
-                lts.apply(&show, outside, &mut effect);
+                lts.apply(&show, outside, src.slots().unwrap_or(0), &mut effect);
                 channels.copy_from_slice(&effect);
                 true
             } else {

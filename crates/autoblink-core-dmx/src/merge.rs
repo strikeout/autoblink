@@ -4,7 +4,9 @@
 //! when the source comes back after the loss time, or when a new sender takes over. A channel
 //! that the desk holds at 0 stays with the engine.
 //!
-//! HTP (the higher value wins) applies to the intensity and colour channels.
+//! The Dimmer of the source scales the Dimmer of the engine. Thus the desk fader is the master
+//! level of the box look on that light. A desk Dimmer of 0 makes the light dark.
+//! HTP (the higher value wins) applies to the colour channels and the Strobe channel.
 //! LTP (the source that changed the channel last wins) applies to all other channels.
 
 use crate::render::{fixture_channels, Universe};
@@ -27,9 +29,22 @@ impl Default for Merge {
     }
 }
 
-fn is_htp(c: Channel) -> bool {
+/// The merge rule of one channel.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Rule {
+    Ltp,
+    Htp,
+    /// The source scales the engine value.
+    Scale,
+}
+
+fn rule(c: Channel) -> Rule {
     use Channel::*;
-    matches!(c, Dimmer | Red | Green | Blue | White | Amber | Uv | Strobe)
+    match c {
+        Dimmer => Rule::Scale,
+        Red | Green | Blue | White | Amber | Uv | Strobe => Rule::Htp,
+        _ => Rule::Ltp,
+    }
 }
 
 impl Merge {
@@ -39,18 +54,25 @@ impl Merge {
     }
 
     /// Merges `artnet` (the output frame of the source) into `engine` in place, by the kinds of
-    /// `show`. `None` is no source.
-    pub fn apply(&mut self, show: &Show, artnet: Option<&Universe>, engine: &mut Universe) {
+    /// `show`. `None` is no source. `slots` is the number of channels in the source frame. The
+    /// source does not scale a Dimmer at or after `slots`.
+    pub fn apply(
+        &mut self,
+        show: &Show,
+        artnet: Option<&Universe>,
+        slots: usize,
+        engine: &mut Universe,
+    ) {
         let Some(art) = artnet else {
             self.art_owns = [false; UNIVERSE];
             self.prev_engine = *engine;
             self.prev_artnet = [0; UNIVERSE];
             return;
         };
-        let mut htp = [false; UNIVERSE];
+        let mut rules = [Rule::Ltp; UNIVERSE];
         for f in &show.fixtures {
             for (i, c) in fixture_channels(f) {
-                htp[i] = is_htp(c);
+                rules[i] = rule(c);
             }
         }
         for i in 0..UNIVERSE {
@@ -64,10 +86,14 @@ impl Merge {
         self.prev_engine = *engine;
         self.prev_artnet = *art;
         for i in 0..UNIVERSE {
-            if htp[i] {
-                engine[i] = engine[i].max(art[i]);
-            } else if self.art_owns[i] {
-                engine[i] = art[i];
+            match rules[i] {
+                Rule::Scale if i < slots => {
+                    engine[i] = (u32::from(engine[i]) * u32::from(art[i]) / 255) as u8;
+                }
+                Rule::Scale => {}
+                Rule::Htp => engine[i] = engine[i].max(art[i]),
+                Rule::Ltp if self.art_owns[i] => engine[i] = art[i],
+                Rule::Ltp => {}
             }
         }
     }
@@ -98,16 +124,33 @@ mod tests {
     }
 
     #[test]
-    fn htp_on_dimmer() {
+    fn the_source_dimmer_scales_the_engine_dimmer() {
         let s = show(&[Channel::Dimmer]);
         let mut m = Merge::default();
-        let a = frame(&[200]);
-        let mut e = frame(&[100]);
-        m.apply(&s, Some(&a), &mut e);
+        for (desk, out) in [(128, 100), (255, 200), (0, 0)] {
+            let mut e = frame(&[200]);
+            m.apply(&s, Some(&frame(&[desk])), UNIVERSE, &mut e);
+            assert_eq!(e[0], out);
+        }
+    }
+
+    #[test]
+    fn a_dimmer_after_the_source_frame_keeps_the_engine_value() {
+        let s = show(&[Channel::Dimmer]);
+        let mut m = Merge::default();
+        let mut e = frame(&[200]);
+        m.apply(&s, Some(&frame(&[])), 0, &mut e);
         assert_eq!(e[0], 200);
-        let mut e = frame(&[220]);
-        m.apply(&s, Some(&a), &mut e);
-        assert_eq!(e[0], 220);
+    }
+
+    #[test]
+    fn htp_on_colour_and_strobe() {
+        let s = show(&[Channel::Red, Channel::Strobe]);
+        let mut m = Merge::default();
+        let a = frame(&[200, 30]);
+        let mut e = frame(&[100, 60]);
+        m.apply(&s, Some(&a), UNIVERSE, &mut e);
+        assert_eq!((e[0], e[1]), (200, 60));
     }
 
     #[test]
@@ -115,13 +158,13 @@ mod tests {
         let s = show(&[Channel::Pan]);
         let mut m = Merge::default();
         let mut e = frame(&[10]);
-        m.apply(&s, None, &mut e);
+        m.apply(&s, None, UNIVERSE, &mut e);
         let a = frame(&[50]);
         let mut e = frame(&[10]);
-        m.apply(&s, Some(&a), &mut e);
+        m.apply(&s, Some(&a), UNIVERSE, &mut e);
         assert_eq!(e[0], 50);
         let mut e = frame(&[60]);
-        m.apply(&s, Some(&a), &mut e);
+        m.apply(&s, Some(&a), UNIVERSE, &mut e);
         assert_eq!(e[0], 60);
     }
 
@@ -130,10 +173,10 @@ mod tests {
         let s = show(&[Channel::Dimmer]);
         let mut m = Merge::default();
         let mut e = frame(&[0, 0, 90]);
-        m.apply(&s, None, &mut e);
+        m.apply(&s, None, UNIVERSE, &mut e);
         let a = frame(&[0, 0, 40]);
         let mut e = frame(&[0, 0, 90]);
-        m.apply(&s, Some(&a), &mut e);
+        m.apply(&s, Some(&a), UNIVERSE, &mut e);
         assert_eq!(e[2], 40);
     }
 
@@ -142,10 +185,10 @@ mod tests {
         let s = show(&[Channel::Fog]);
         let mut m = Merge::default();
         let mut e = frame(&[200]);
-        m.apply(&s, None, &mut e);
+        m.apply(&s, None, UNIVERSE, &mut e);
         let a = frame(&[50]);
         let mut e = frame(&[200]);
-        m.apply(&s, Some(&a), &mut e);
+        m.apply(&s, Some(&a), UNIVERSE, &mut e);
         assert_eq!(e[0], 50);
     }
 
@@ -154,10 +197,10 @@ mod tests {
         let s = show(&[Channel::Pan]);
         let mut m = Merge::default();
         let mut e = frame(&[10]);
-        m.apply(&s, None, &mut e);
+        m.apply(&s, None, UNIVERSE, &mut e);
         let a = frame(&[50]);
         let mut e = frame(&[60]);
-        m.apply(&s, Some(&a), &mut e);
+        m.apply(&s, Some(&a), UNIVERSE, &mut e);
         assert_eq!(e[0], 50);
     }
 
@@ -167,14 +210,14 @@ mod tests {
         let mut m = Merge::default();
         let a = frame(&[50]);
         let mut e = frame(&[10]);
-        m.apply(&s, Some(&a), &mut e);
+        m.apply(&s, Some(&a), UNIVERSE, &mut e);
         assert_eq!(e[0], 50);
         let mut e = frame(&[10]);
-        m.apply(&s, None, &mut e);
+        m.apply(&s, None, UNIVERSE, &mut e);
         assert_eq!(e[0], 10);
         assert!(!m.art_owns[0]);
         let mut e = frame(&[10]);
-        m.apply(&s, Some(&a), &mut e);
+        m.apply(&s, Some(&a), UNIVERSE, &mut e);
         assert_eq!(e[0], 50);
     }
 }
