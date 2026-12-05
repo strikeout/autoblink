@@ -931,6 +931,7 @@ mod tests {
                 spread: Spread::Together,
                 color: None,
                 faster: false,
+                phrase: None,
                 spot,
             };
             s.auto.moves = vec![m(0), m(0)];
@@ -960,6 +961,7 @@ mod tests {
                     spread: Spread::Together,
                     color: None,
                     faster: false,
+                    phrase: None,
                     spot: 0,
                 },
                 Move {
@@ -971,6 +973,7 @@ mod tests {
                     spread: Spread::Together,
                     color: None,
                     faster: false,
+                    phrase: None,
                     spot: 0,
                 },
             ];
@@ -1006,6 +1009,7 @@ mod tests {
                 spread: Spread::Together,
                 color: None,
                 faster: false,
+                phrase: None,
                 spot: 0,
             }];
             let mut l = Lights::default();

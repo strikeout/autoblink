@@ -7,7 +7,7 @@
 
 use autoblink_core_midi::scenes::Event;
 
-use crate::auto::{Auto, Target, Tier, CALM_BELOW, MAX_MOVES, MAX_PROGRAMS, PEAK_FROM};
+use crate::auto::{Auto, Move, Target, Tier, CALM_BELOW, MAX_MOVES, MAX_PROGRAMS, PEAK_FROM};
 use crate::night::{raw_energy, Night};
 
 /// A pin of a tier ends after this time.
@@ -122,6 +122,8 @@ pub struct Pilot {
     last_strobe_ms: Option<u64>,
     last_program: Option<u8>,
     last_moves: u32,
+    /// The last phrase bucket. A repick without a phrase event uses it.
+    phrase: Option<Event>,
     last_now: u64,
     last_bpm: f64,
     last_drop_at: Option<u64>,
@@ -145,6 +147,7 @@ impl Default for Pilot {
             last_strobe_ms: None,
             last_program: None,
             last_moves: 0,
+            phrase: None,
             last_now: 0,
             last_bpm: 0.0,
             last_drop_at: None,
@@ -178,6 +181,39 @@ fn clamp_to_tier(tier: Tier, spot: u8) -> u8 {
         Tier::Groove => spot.clamp(CALM_BELOW, PEAK_FROM - 1),
         Tier::Peak => spot.max(PEAK_FROM),
     }
+}
+
+/// Writes the candidate moves of one target into `c` and gives their number. The candidates are
+/// the first set that is not empty: the moves of the phrase and the tier, the moves of the phrase
+/// at each lower tier, and the moves without a phrase in the tier.
+fn move_cands(
+    moves: &[Move],
+    target: Target,
+    phrase: Option<Event>,
+    tier: Tier,
+    c: &mut [u8; MAX_MOVES],
+) -> usize {
+    let mut fill = |ph: Option<Event>, t: Tier| {
+        let mut k = 0;
+        for (j, m) in moves.iter().enumerate() {
+            if m.target == target && m.phrase == ph && t.contains(m.spot) {
+                c[k] = j as u8;
+                k += 1;
+            }
+        }
+        k
+    };
+    if phrase.is_some() {
+        let mut t = Some(tier);
+        while let Some(x) = t {
+            let k = fill(phrase, x);
+            if k > 0 {
+                return k;
+            }
+            t = x.below();
+        }
+    }
+    fill(None, tier)
 }
 
 /// Picks one of the candidates. It skips the last two picks (the last pick when only two
@@ -327,8 +363,14 @@ impl Pilot {
         self.tier = Some(tier);
         self.spot = spot;
         out(Action::Energy { tier, spot });
-        let pick_tier = if is_drop { Tier::Peak } else { tier };
-        self.pick_all(auto, pick_tier, spot, out);
+        if let Some(e) = Event::ALL
+            .iter()
+            .copied()
+            .find(|&e| e.is_bucket() && ev.contains(e))
+        {
+            self.phrase = Some(e);
+        }
+        self.pick_all(auto, tier, spot, out);
         if is_drop {
             let cooldown = u64::from(auto.drop.strobe_cooldown_s) * 1000;
             let strobe = self
@@ -410,27 +452,16 @@ impl Pilot {
         let moves = &auto.moves[..auto.moves.len().min(MAX_MOVES)];
         let mut mask = 0u32;
         for i in 0..moves.len() {
-            let target: Target = moves[i].target;
-            // Handle each target once, at its first move in the tier.
-            if !tier.contains(moves[i].spot)
-                || moves[..i]
-                    .iter()
-                    .any(|m| m.target == target && tier.contains(m.spot))
-            {
+            let target = moves[i].target;
+            // Handle each target once, at its first move.
+            if moves[..i].iter().any(|m| m.target == target) {
                 continue;
             }
-            let key = moves.iter().position(|m| m.target == target).unwrap_or(i);
-            let mut c = [0u8; MAX_PROGRAMS];
-            let mut k = 0;
-            for (j, m) in moves.iter().enumerate().skip(i) {
-                if m.target == target && tier.contains(m.spot) {
-                    c[k] = j as u8;
-                    k += 1;
-                }
-            }
+            let mut c = [0u8; MAX_MOVES];
+            let k = move_cands(moves, target, self.phrase, tier, &mut c);
             if let Some(j) = pick(
                 &c[..k],
-                &mut self.move_hist[key],
+                &mut self.move_hist[i],
                 &mut self.move_plays,
                 &mut self.rng,
             ) {
@@ -466,6 +497,7 @@ mod tests {
             spread: Spread::Together,
             color: None,
             faster: true,
+            phrase: None,
             spot,
         }
     }
@@ -769,17 +801,6 @@ mod tests {
     }
 
     #[test]
-    fn drop_picks_peak() {
-        let a = tiered();
-        let mut p = Pilot::default();
-        let v = run(&mut p, &a, &input(1000, &[Event::Drop]));
-        let pc = programs_of(&v);
-        assert_eq!(pc.len(), 1, "one pick for the tick");
-        assert!([21, 22, 23].contains(&pc[0]), "{pc:?}");
-        assert_eq!(p.status().tier, Tier::Calm);
-    }
-
-    #[test]
     fn calm_pin_turns_off_drop() {
         let a = tiered();
         let mut p = Pilot::default();
@@ -869,5 +890,90 @@ mod tests {
         prev[2] = 255;
         let s = EventSet::from_counts(&prev, &[0; 16]);
         assert!(s.contains(Event::Build));
+    }
+
+    fn mvp(target: Target, phrase: Option<Event>, spot: u8) -> Move {
+        Move {
+            phrase,
+            ..mv(target, spot)
+        }
+    }
+
+    fn mask_of(v: &[Action]) -> Option<u32> {
+        v.iter().rev().find_map(|a| match a {
+            Action::Moves(m) => Some(*m),
+            _ => None,
+        })
+    }
+
+    fn moves_only(moves: Vec<Move>) -> Auto {
+        Auto {
+            moves,
+            ..Auto::default()
+        }
+    }
+
+    #[test]
+    fn cell_move_replaces_only_its_target() {
+        let a = moves_only(vec![
+            mvp(Target::Room, None, 90),
+            mvp(Target::Group(0), None, 90),
+            mvp(Target::Room, Some(Event::Drop), 90),
+        ]);
+        let mut p = Pilot::default();
+        p.pin(Some(Tier::Peak), 0);
+        assert_eq!(
+            mask_of(&run(&mut p, &a, &input(1000, &[Event::Drop]))),
+            Some(0b110)
+        );
+        assert_eq!(
+            mask_of(&run(&mut p, &a, &input(9000, &[Event::Groove]))),
+            Some(0b011)
+        );
+    }
+
+    #[test]
+    fn phrase_move_falls_back_to_lower_tier() {
+        let a = moves_only(vec![
+            mvp(Target::Room, Some(Event::Drop), 10),
+            mvp(Target::Room, None, 90),
+        ]);
+        let mut p = Pilot::default();
+        p.pin(Some(Tier::Peak), 0);
+        assert_eq!(
+            mask_of(&run(&mut p, &a, &input(1000, &[Event::Drop]))),
+            Some(0b01)
+        );
+    }
+
+    #[test]
+    fn drop_uses_the_real_tier() {
+        let a = moves_only(vec![
+            mvp(Target::Room, Some(Event::Drop), 50),
+            mvp(Target::Room, Some(Event::Drop), 90),
+        ]);
+        let mut p = Pilot::default();
+        let mut i = input(1000, &[Event::Drop]);
+        i.bpm = 118.0;
+        let v = run(&mut p, &a, &i);
+        assert_eq!(p.status().tier, Tier::Groove);
+        assert_eq!(mask_of(&v), Some(0b01));
+        assert!(v.iter().any(|x| matches!(x, Action::Hit { .. })));
+    }
+
+    #[test]
+    fn repick_keeps_the_last_phrase() {
+        let a = moves_only(vec![
+            mvp(Target::Room, Some(Event::Drop), 90),
+            mvp(Target::Room, None, 90),
+        ]);
+        let mut p = Pilot::default();
+        p.pin(Some(Tier::Peak), 0);
+        assert_eq!(
+            mask_of(&run(&mut p, &a, &input(1000, &[Event::Drop]))),
+            Some(0b01)
+        );
+        let later = 1000 + (64.0 * 60_000.0 / 90.0) as u64 + 1;
+        assert_eq!(mask_of(&run(&mut p, &a, &input(later, &[]))), Some(0b01));
     }
 }

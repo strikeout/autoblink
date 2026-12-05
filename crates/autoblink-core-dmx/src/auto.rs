@@ -8,12 +8,14 @@ use serde::{Deserialize, Serialize};
 
 pub use autoblink_core_midi::tier::*;
 
+use autoblink_core_midi::scenes::Event;
+
 use crate::show::{bounded, clean_to, MAX_NAME};
 
 /// The most console programs of the autopilot.
 pub const MAX_PROGRAMS: usize = 32;
 /// The most moves of the autopilot. A `u32` bit mask holds the active moves.
-pub const MAX_MOVES: usize = 24;
+pub const MAX_MOVES: usize = 32;
 /// The allowed move periods in half beats: 1/2, 1, 2, 4, 8, 16 and 32 beats.
 pub const HALF_BEATS: [u8; 7] = [1, 2, 4, 8, 16, 32, 64];
 
@@ -92,6 +94,9 @@ pub struct Move {
     /// True when the move runs faster at a higher energy.
     #[serde(default = "yes")]
     pub faster: bool,
+    /// The phrase bucket of the move. A move without a phrase plays in each phrase of its tier.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phrase: Option<Event>,
     /// The energy of the move, 0 to 100.
     pub spot: u8,
 }
@@ -204,6 +209,9 @@ impl Auto {
         });
         self.moves.truncate(MAX_MOVES);
         for m in &mut self.moves {
+            if !m.phrase.is_some_and(Event::is_bucket) {
+                m.phrase = None;
+            }
             m.half_beats = snap(m.half_beats);
             m.size = m.size.min(100);
             m.spot = m.spot.min(100);
@@ -226,6 +234,7 @@ mod tests {
             spread: Spread::Together,
             color: None,
             faster: true,
+            phrase: None,
             spot: 50,
         }
     }
@@ -332,5 +341,28 @@ mod tests {
         )
         .unwrap();
         assert!(m.faster);
+    }
+
+    #[test]
+    fn move_phrase_round_trip() {
+        let mut m = mv(Target::Room);
+        m.phrase = Some(Event::Drop);
+        let j = serde_json::to_string(&m).unwrap();
+        assert!(j.contains(r#""phrase":"drop""#));
+        assert_eq!(serde_json::from_str::<Move>(&j).unwrap(), m);
+        assert!(!serde_json::to_string(&mv(Target::Room))
+            .unwrap()
+            .contains("phrase"));
+    }
+
+    #[test]
+    fn sanitize_drops_a_non_bucket_phrase() {
+        let mut a = Auto {
+            moves: vec![mv(Target::Room)],
+            ..Auto::default()
+        };
+        a.moves[0].phrase = Some(Event::Beat);
+        a.sanitize(0, 0);
+        assert_eq!(a.moves[0].phrase, None);
     }
 }
