@@ -258,6 +258,41 @@ input.num.text{width:150px;text-align:left}
 #ruled .slots{grid-template-columns:minmax(0,1fr)}
 #ruled .slots .ev{display:none}
 #ruled .inhrow{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+.tl{margin-bottom:16px;padding-bottom:12px;border-bottom:1px solid var(--border)}
+.tl:empty{display:none}
+.tlhead{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 12px;font-size:12px;color:var(--muted);margin-bottom:8px}
+.tlhead .lbl{font-size:11px;font-weight:700;letter-spacing:1.5px;text-transform:uppercase;color:var(--muted)}
+.tlhead b{color:var(--text);font-size:14px}
+.tlhead .seg{margin-left:auto}
+.tl .banner{background:#2a2410;border:1px solid #5a4a10;border-radius:8px;padding:6px 10px;font-size:12px;color:var(--text);margin-bottom:8px}
+.tlgrid{display:grid;grid-template-columns:96px minmax(0,1fr);row-gap:4px;margin-top:16px}
+.tlgrid .ln{font-size:11px;font-weight:600;color:var(--text);align-self:center}
+.tlgrid .ln small{display:block;font-weight:400;color:var(--dim);font-size:10px}
+.tlane{position:relative;height:30px;min-width:0}
+.tlane.en{height:54px}
+.tlane.tr{height:16px}
+.tlane.bx{height:36px}
+.tlane svg{position:absolute;inset:0;width:100%;height:100%}
+.tlane svg polygon{fill:color-mix(in srgb,var(--accent) 18%,transparent)}
+.tlane svg polyline{fill:none;stroke:var(--accent);stroke-width:1.5;vector-effect:non-scaling-stroke}
+.blk{position:absolute;top:0;bottom:0;border-radius:5px;padding:2px 5px;font-size:11px;overflow:hidden;white-space:nowrap;cursor:pointer;border:1px solid transparent;box-sizing:border-box;display:flex;gap:4px;align-items:center;flex-wrap:wrap;align-content:center;min-width:2px}
+.blk.ph{background:color-mix(in srgb,var(--pc) 60%,#0d0d16);color:#fff;font-weight:600}
+.blk.ph.guess{background:repeating-linear-gradient(45deg,color-mix(in srgb,var(--pc) 50%,#0d0d16) 0 6px,color-mix(in srgb,var(--pc) 22%,#0d0d16) 6px 12px)}
+.blk.ph.nophrase{background:#1a1a28;color:var(--dim);font-weight:400}
+.blk.tr{background:color-mix(in srgb,var(--tc) 22%,transparent);border-top:2px solid var(--tc);color:var(--tc);font-size:9px;font-weight:700;letter-spacing:1px;text-transform:uppercase;padding:0 4px;border-radius:3px}
+.blk.cs,.blk.bx{background:#10101a;border-color:#22223a}
+.blk.out{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.blk.past{opacity:.5}
+.blk .chip.mini{min-width:0}
+.tlover{grid-column:2;position:relative;pointer-events:none}
+.tlplay{position:absolute;top:-16px;bottom:0;width:2px;margin-left:-1px;background:var(--play);z-index:2}
+.tlplay span{position:absolute;top:0;left:-15px;background:var(--play);color:#000;font-size:9px;font-weight:700;padding:0 4px;border-radius:3px}
+.tlfut{position:absolute;top:0;bottom:0;right:0;background:repeating-linear-gradient(45deg,#ffffff0c 0 6px,transparent 6px 12px)}
+.tl .hint{color:var(--dim);font-size:11px;margin-top:6px}
+.tlnext{margin-top:12px;font-size:12px;color:var(--muted)}
+.tlnext b{color:var(--text)}
+.tlstrip{position:relative;height:20px;margin-top:4px}
+.tlstrip .blk{font-size:10px;padding:0 4px}
 #p-auto .aphd{margin-left:auto;display:flex;gap:8px;text-transform:none;letter-spacing:0}
 #drv button{min-height:44px;padding:0 18px;font-size:14px;font-weight:600}
 .drvbar{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;padding:2px 4px}
@@ -533,7 +568,7 @@ body.busy #lvs{display:none!important}
   <details id="p-rules" class="panel wide" data-cap="scenes" data-mode="lights" open>
     <summary><h2>Rules <span class="sum">one rule for each phrase and energy tier · the rules apply to every track · click a rule to edit it</span></h2></summary>
     <div class="rulewrap">
-      <div class="rulemain"><div id="rules" class="rules"></div></div>
+      <div class="rulemain"><div id="tl" class="tl"></div><div id="rules" class="rules"></div></div>
       <aside class="ruled"><div id="ruled"></div><div id="apform"></div></aside>
     </div>
   </details>
@@ -795,6 +830,7 @@ function onStatus(s) {
   const sk = s.scene ? [s.scene.row, s.scene.tier, s.scene.phrase].join() : '';
   if (sk !== rulesKey) { rulesKey = sk; renderRules(); }
   if (s.decks) renderDecks(s);
+  renderTimeline();
   if (s.ota) renderOta(s.ota);
   const up = s.system && s.system.uptime_s;
   $('uptimekv').hidden = up == null;
@@ -993,9 +1029,9 @@ const PHRASE_COLOURS = { INTRO: '#3f6ea8', GROOVE: '#7357a8', BUILD: '#a8853a', 
 
 function waveFor(d) {
   let w = waves.get(d.num);
-  if (!w) { w = { canvas: h('canvas', 'wave'), id: null, img: null, cues: [], phrases: [] }; waves.set(d.num, w); }
+  if (!w) { w = { canvas: h('canvas', 'wave'), id: null, img: null, cues: [], phrases: [], energy: null, guess: null }; waves.set(d.num, w); }
   if ((d.wave ?? null) !== w.id) {
-    w.id = d.wave ?? null; w.img = null; w.cues = []; w.phrases = [];
+    w.id = d.wave ?? null; w.img = null; w.cues = []; w.phrases = []; w.energy = null; w.guess = null;
     w.canvas.classList.remove('lane');
     if (w.id != null) {
       const want = w.id;
@@ -1004,6 +1040,8 @@ function waveFor(d) {
         w.img = j.preview && j.preview.length ? renderPreview(j.preview) : null;
         w.cues = j.cues || [];
         w.phrases = j.phrases || [];
+        w.energy = j.energy || null;
+        w.guess = j.guess || null;
         w.canvas.classList.toggle('lane', w.phrases.length > 0);
       }).catch(() => { /* the next track change tries again */ });
     }
@@ -1836,6 +1874,7 @@ function ruleCellView(ev, t, tiers, nowCell, live) {
 function renderRules() {
   const box = $('rules');
   if (!scenes || !box) return;
+  rulesVer++;
   const tiers = tiersOn(), sc = status && status.scene, au = status && status.auto;
   if (!tiers && (selCell.tier || !selCell.ev)) selCell = { ev: selCell.ev || 'drop', tier: null };
   if (show) show.auto.colors.forEach((c, i) => document.documentElement.style.setProperty('--tc' + i, rgbHex(c)));
@@ -1882,6 +1921,7 @@ function renderRules() {
   }
   out.push(h('div', 'rh', 'On top', h('small', null, 'every tier')), top);
   box.replaceChildren(...out);
+  renderTimeline();
 }
 
 /** Copies the parts that a cell takes from another cell into the cell itself. */
@@ -1946,6 +1986,200 @@ function renderRuleEditor() {
   }
   box.replaceChildren(...parts);
   if (status) renderSceneLive(status.scene);
+}
+
+// ---- Timeline: the rules on the track of a deck ----
+// The lanes show the energy, the tier, the phrase, the console scene and the box moves of each
+// phrase. The tiers after the playhead are a forecast with the rule of the pilot.
+let tlDeck = null, tlKey = '', tlPlay = null, rulesVer = 0;
+const tierLog = new Map(); // rekordbox ID → { phrase index: the tier that played }
+const micHist = []; // { t, phrase, tier }: one sample each second while the mic gives the beat
+
+/** `follow` of pilot.rs: the tier changes only when the spot crosses a border by more than 4. */
+function tierFollow(cur, spot) {
+  const of = spot < 34 ? 'calm' : spot >= 80 ? 'peak' : 'groove';
+  if (!cur) return of;
+  const stay = cur === 'calm' ? spot <= 38 : cur === 'groove' ? spot + 4 >= 34 && spot <= 84 : spot + 4 >= 80;
+  return stay ? cur : of;
+}
+
+/**
+ * The tiers of the phrases, one after the other from `startTier`. The raw energy is the one of
+ * `raw_energy` in night.rs, with the energy profile at the phrase start. A pin wins.
+ */
+function forecast(phrases, energy, lenMs, bpm, spots, startTier, pin) {
+  const b = Math.min(255, Math.max(0, (bpm - 90) / 60 * 255));
+  let prev = startTier || null;
+  return phrases.map((p) => {
+    if (pin) return pin;
+    if (!spots || !lenMs) return prev;
+    const e = energy && energy.length ? energy[Math.min(energy.length - 1, Math.floor(p.start / lenMs * energy.length))] : null;
+    prev = tierFollow(prev, spots[Math.round(e == null ? b : (b + e) / 2) >> 3]);
+    return prev;
+  });
+}
+
+/** The phrases of a deck in ms: the rekordbox phrases, or the guess of a track without phrases. */
+function deckPhrases(d, w) {
+  if (w && w.phrases.length) return { guess: false, list: w.phrases.map((p) => ({ ev: bucket(p.kind).toLowerCase(), start: p.start, end: p.end })) };
+  if (w && w.guess && w.energy && w.energy.length && d.track_len_ms) {
+    const k = d.track_len_ms / w.energy.length;
+    return { guess: true, list: w.guess.map((g) => ({ ev: g.kind, start: g.start * k, end: g.end * k })) };
+  }
+  return { guess: false, list: [] };
+}
+
+/** The tier of each phrase: the recorded tier before the playhead, the tier now, then the forecast. */
+function deckTiers(d, w, list) {
+  const au = status && status.auto;
+  if (!au || !au.spots) return list.map(() => null);
+  const bpm = d.bpm || status.master.bpm, ph = d.playhead_ms || 0;
+  if (!(d.master && d.playing)) return forecast(list, w.energy, d.track_len_ms, bpm, au.spots, au.tier, au.pinned);
+  const cur = list.findIndex((p) => ph >= p.start && ph < p.end);
+  if (!tierLog.has(w.id)) tierLog.set(w.id, {});
+  const log = tierLog.get(w.id);
+  if (cur >= 0) log[cur] = au.tier;
+  const rest = forecast(list.slice(cur + 1), w.energy, d.track_len_ms, bpm, au.spots, au.tier, au.pinned);
+  // A phrase before the playhead without a record (the page opened late) gets the forecast.
+  const early = forecast(list.slice(0, Math.max(cur, 0)), w.energy, d.track_len_ms, bpm, au.spots, null, null);
+  return list.map((p, i) => (i < cur ? log[i] || early[i] : i === cur ? au.tier : rest[i - cur - 1]));
+}
+
+/** The lanes of a list of blocks `{ev, tier, start, end, past, guess}` on a time axis. */
+function tlLanes(blocks, x, tiers, energy, mic) {
+  const sel = selCell.ev ? keyOf(selCell.ev, selCell.tier) : null;
+  const lane = (cls) => h('div', 'tlane ' + cls);
+  const L = { tr: lane('tr'), ph: lane('ph'), cs: lane('cs'), bx: lane('bx') };
+  for (const b of blocks) {
+    const at = (el) => {
+      el.style.left = x(b.start) + '%';
+      el.style.width = 'calc(' + (x(b.end) - x(b.start)) + '% - 2px)';
+      if (b.past) el.classList.add('past');
+      return el;
+    };
+    if (!b.ev) { L.ph.append(at(h('div', 'blk ph nophrase', 'no phrase'))); continue; }
+    const t = tiers ? b.tier : null, c = ruleCell(b.ev, t), own = keyOf(b.ev, t);
+    const src = c.row ? keyOf(b.ev, c.row.tier || null) : own;
+    const pick = (el) => {
+      at(el);
+      if (sel && (own === sel || src === sel)) el.classList.add('out');
+      el.addEventListener('click', () => selectCell(b.ev, t));
+      return el;
+    };
+    if (tiers && t) {
+      const e = h('div', 'blk tr', tierName(t));
+      e.style.setProperty('--tc', 'var(--tc' + TIER_KEYS.indexOf(t) + ')');
+      L.tr.append(pick(e));
+    }
+    const p = h('div', 'blk ph' + (b.guess ? ' guess' : ''), evName(b.ev));
+    p.style.setProperty('--pc', PHRASE_COLOURS[b.ev.toUpperCase()] || '#555');
+    L.ph.append(pick(p));
+    L.cs.append(pick(h('div', 'blk cs', ...(c.row ? [sceneChip(c.row.presets[0], true), c.row.presets.length > 1 && h('small', null, '+' + (c.row.presets.length - 1))] : [h('span', 'from', '—')]))));
+    if (tiers && show) L.bx.append(pick(h('div', 'blk bx', ...c.moves.map(({ i }) => moveChip(show.auto.moves[i], 0)))));
+  }
+  const en = lane('en');
+  if (energy && energy.length > 1) {
+    // Only numbers go into the markup.
+    const pts = energy.map(([t, v]) => x(t).toFixed(2) + ',' + (100 - v / 255 * 100).toFixed(1)).join(' ');
+    en.innerHTML = '<svg viewBox="0 0 100 100" preserveAspectRatio="none"><polygon points="' + x(energy[0][0]).toFixed(2) + ',100 ' + pts + ' ' + x(energy[energy.length - 1][0]).toFixed(2) + ',100"/><polyline points="' + pts + '"/></svg>';
+  }
+  const rows = [['Energy', mic ? 'spot tonight' : 'of the track', en]];
+  if (tiers) rows.push(['Tier', mic ? 'tonight' : 'forecast', L.tr]);
+  rows.push(['Phrase', mic ? 'mic' : blocks.some((b) => b.guess) ? 'guess' : 'rekordbox', L.ph], ['Console scene', 'MIDI notes', L.cs]);
+  if (tiers && show) rows.push(['Box adds', 'DMX moves', L.bx]);
+  // The overlay of the playhead takes column 2 of each row, so each row gets its place.
+  const grid = h('div', 'tlgrid', ...rows.flatMap(([a, b, l], i) => {
+    const n = h('div', 'ln', a, h('small', null, b));
+    n.style.gridArea = (i + 1) + ' / 1';
+    l.style.gridArea = (i + 1) + ' / 2';
+    return [n, l];
+  }));
+  tlPlay = h('div', 'tlplay', h('span', null, 'NOW'));
+  const over = h('div', 'tlover', tlPlay);
+  over.style.gridRow = '1 / ' + (rows.length + 1);
+  grid.append(over);
+  return { grid, over };
+}
+
+/** The timeline of the last 72 bars while the mic gives the beat. NOW is at 85 %. */
+function renderMicTimeline(box, tiers) {
+  const now = Date.now(), span = 72 * 4 * 60000 / (status.master.bpm || 120), sc = status.scene || {}, au = status.auto || {};
+  const last = micHist[micHist.length - 1];
+  if (!last || now - last.t >= 1000) micHist.push({ t: now, phrase: sc.phrase || null, tier: au.tier || null, spot: au.spot });
+  while (micHist.length && micHist[0].t < now - span) micHist.shift();
+  const key = 'mic|' + tiers + '|' + rulesVer + '|' + micHist.length + '|' + (micHist[micHist.length - 1] || {}).t + '|' + JSON.stringify(selCell);
+  if (key === tlKey) return;
+  tlKey = key;
+  const x = (t) => Math.max(0, 85 - (now - t) / span * 85);
+  const blocks = [];
+  for (const m of micHist) {
+    const b = blocks[blocks.length - 1];
+    if (b && b.ev === m.phrase && b.tier === m.tier) b.end = m.t + 1000;
+    else blocks.push({ ev: m.phrase, tier: m.tier, start: m.t, end: m.t + 1000 });
+  }
+  if (blocks.length) blocks[blocks.length - 1].end = now;
+  const energy = micHist.filter((m) => m.spot != null).map((m) => [m.t, m.spot * 2.55]);
+  const { grid, over } = tlLanes(blocks, x, tiers, energy, true);
+  tlPlay.style.left = '85%';
+  over.append(h('div', 'tlfut'));
+  over.lastChild.style.left = '85%';
+  box.replaceChildren(h('div', 'tlhead', h('span', 'lbl', 'The mic gives the beat'), h('span', null, 'the last 72 bars · the mic finds Break and Drop only')), grid,
+    h('div', 'hint', 'Click a block to edit its rule. The outlined blocks use the same rule.'));
+}
+
+function renderTimeline() {
+  const box = $('tl');
+  if (!box || !scenes || !status) return;
+  const decks = status.decks || [], tiers = tiersOn(), au = status.auto;
+  const playing = decks.some((d) => d.playing);
+  if (status.mic && status.mic.master && !playing) return renderMicTimeline(box, tiers);
+  let d = tlDeck != null ? decks.find((x) => x.num === tlDeck && x.wave != null) : null;
+  if (!d) d = decks.find((x) => x.master && x.wave != null) || decks.find((x) => x.wave != null);
+  if (!d) {
+    tlKey = '';
+    return box.replaceChildren(h('div', 'hint', 'No deck has a track. The timeline shows the rules on the track of the master deck.'));
+  }
+  const w = waves.get(d.num);
+  if (!w) return;
+  const { guess, list } = deckPhrases(d, w), len = d.track_len_ms, ph = d.playhead_ms;
+  const trs = tiers ? deckTiers(d, w, list) : list.map(() => null);
+  const other = decks.find((x) => x.num !== d.num && x.wave != null), ow = other && waves.get(other.num);
+  const cur = list.findIndex((p) => ph >= p.start && ph < p.end);
+  const key = [d.num, w && w.id, list.length, !!(w && w.energy), len, tiers, rulesVer, trs.join(), cur, JSON.stringify(selCell),
+    other && other.num, ow && ow.id, ow && ow.phrases.length, ow && !!ow.energy, au && au.pinned, decks.map((x) => x.num + ':' + x.master + x.playing).join()].join('|');
+  if (key !== tlKey && len) {
+    tlKey = key;
+    const x = (ms) => Math.max(0, Math.min(len, ms)) / len * 100;
+    const blocks = list.map((p, i) => ({ ev: PHRASES.includes(p.ev) ? p.ev : null, tier: trs[i], start: p.start, end: p.end, past: ph != null && p.end <= ph, guess }));
+    const energy = w.energy ? Array.from(w.energy, (v, i) => [(i + 0.5) / w.energy.length * len, v]) : null;
+    const { grid } = tlLanes(blocks, x, tiers, energy);
+    const btns = decks.filter((x) => x.wave != null).map((x) => {
+      const b = h('button', x.num === d.num ? 'on' : null, 'Deck ' + x.num + (x.master ? ' · master' : '') + (x.playing ? ' · plays' : ''));
+      b.addEventListener('click', () => { tlDeck = x.num; tlKey = ''; renderTimeline(); });
+      return b;
+    });
+    const parts = [h('div', 'tlhead', h('span', 'lbl', 'This track · deck ' + d.num), h('b', null, d.track || '—'),
+      h('span', null, [d.bpm > 0 && d.bpm.toFixed(1) + ' BPM', guess ? 'phrases guessed from the waveform' : list.length ? 'phrases from rekordbox' : 'no phrases yet'].filter(Boolean).join(' · ')),
+      btns.length > 1 && h('span', 'seg', ...btns))];
+    if (guess) parts.push(h('div', 'banner', 'This track has no rekordbox phrases. The hatched phrases are a guess from the waveform, and the rules play on the guess.'));
+    parts.push(grid, h('div', 'hint', 'Click a block to edit its rule. The outlined blocks use the same rule.'));
+    if (other && ow) {
+      const o = deckPhrases(other, ow), olen = other.track_len_ms;
+      const ot = tiers && au && au.spots ? forecast(o.list, ow.energy, olen, other.bpm || status.master.bpm, au.spots, au.tier, au.pinned) : [];
+      const strip = h('div', 'tlstrip', ...(olen ? o.list : []).map((p, i) => {
+        const b = h('div', 'blk ph' + (o.guess ? ' guess' : ''), evName(p.ev));
+        b.style.left = (p.start / olen * 100) + '%';
+        b.style.width = 'calc(' + ((p.end - p.start) / olen * 100) + '% - 2px)';
+        b.style.setProperty('--pc', PHRASE_COLOURS[p.ev.toUpperCase()] || '#555');
+        if (ot[i]) b.style.borderBottom = '3px solid var(--tc' + TIER_KEYS.indexOf(ot[i]) + ')';
+        b.addEventListener('click', () => PHRASES.includes(p.ev) && selectCell(p.ev, ot[i] || null));
+        return b;
+      }));
+      parts.push(h('div', 'tlnext', h('b', null, 'Next · deck ' + other.num), ' · ' + (other.track || '—') + (o.list.length ? '' : ' · no phrases yet')), strip);
+    }
+    box.replaceChildren(...parts);
+  }
+  if (tlPlay && len) tlPlay.style.left = (Math.max(0, Math.min(len, ph || 0)) / len * 100) + '%';
 }
 
 /** Drag with pointer events, so that a touch screen works too. A click without a move is a click. */
