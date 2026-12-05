@@ -224,7 +224,8 @@ input.num.text{width:150px;text-align:left}
 :root{--tc0:#ffaa44;--tc1:#00e0ff;--tc2:#ff3d7f}
 #p-rules>summary h2 .sum{text-transform:none;letter-spacing:0;color:var(--dim);font-size:12px;font-weight:400}
 .rulewrap{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:14px;align-items:start}
-@media (max-width:1100px){.rulewrap{grid-template-columns:minmax(0,1fr)}}
+.rulewrap .ruled{position:sticky;top:calc(var(--liveh,0px) + 8px);max-height:calc(100vh - var(--liveh,0px) - 16px);overflow:auto}
+@media (max-width:1100px){.rulewrap{grid-template-columns:minmax(0,1fr)}.rulewrap .ruled{position:static;max-height:none}}
 .rules{display:grid;grid-template-columns:96px repeat(var(--cols),minmax(0,1fr));gap:6px}
 .rules .th{font-size:11px;font-weight:700;letter-spacing:1.5px;text-transform:uppercase;color:var(--tc,var(--muted));border-bottom:2px solid var(--tc,var(--border));padding:2px 6px 4px;display:flex;gap:6px;align-items:center}
 .rules .th small{letter-spacing:0;text-transform:none;color:var(--dim);font-size:10px;font-weight:400}
@@ -401,6 +402,7 @@ button{padding:4px 10px}
 .section[title]::after,.set[title]>label::after{content:' ⓘ';color:var(--muted)}
 }
 .ghost{position:fixed;z-index:10;pointer-events:none;display:flex;gap:4px;transform:rotate(-4deg);box-shadow:0 6px 18px rgba(0,0,0,.6)}
+.ghost.copy::after{content:'+';position:absolute;top:-8px;right:-8px;width:16px;height:16px;border-radius:50%;background:var(--play);color:#000;font:700 13px/16px system-ui;text-align:center}
 .slots{display:grid;grid-template-columns:150px minmax(0,1fr) auto;gap:6px 12px;align-items:center}
 .grp{grid-column:1/-1;display:flex;align-items:baseline;gap:8px;margin:12px 0 2px;padding-bottom:4px;border-bottom:1px solid var(--border);font-size:11px;font-weight:700;letter-spacing:1.4px;text-transform:uppercase;color:var(--text);cursor:pointer;user-select:none}
 .grp:first-child{margin-top:0}
@@ -595,9 +597,10 @@ body.busy #lvs{display:none!important}
   </details>
 
   <details id="p-rules" class="panel wide" data-cap="scenes" data-mode="lights" open>
-    <summary><h2>Rules <span class="sum">one rule for each phrase and energy tier · the rules apply to every track · click a rule to edit it</span></h2></summary>
+    <summary><h2>Rules <span class="sum">one rule for each phrase and energy tier · the rules apply to every track · click a rule to edit it · drag a preset to move it, hold Shift to copy it</span></h2></summary>
+    <div id="tl" class="tl"></div>
     <div class="rulewrap">
-      <div class="rulemain"><div id="tl" class="tl"></div><div id="rules" class="rules"></div></div>
+      <div class="rulemain"><div id="rules" class="rules"></div></div>
       <aside class="ruled"><div id="ruled"></div><div id="apform"></div></aside>
     </div>
   </details>
@@ -1872,7 +1875,13 @@ function ruleCellView(ev, t, tiers, nowCell, live) {
     el.append(h('span', 'badge', 'NOW'));
   }
   if (c.row) {
-    const chips = c.row.presets.map((p) => sceneChip(p, true));
+    // A drag moves a preset to another cell, and Shift copies it. A preset of a lower tier is always a copy.
+    const from = keyOf(ev, c.row.tier || null);
+    const chips = c.row.presets.map((p, pos) => {
+      const chip = sceneChip(p, true);
+      sceneDrag(chip, { from: 'row', ev: from, pos, copy: !!c.rowFrom });
+      return chip;
+    });
     if (c.rowFrom) el.append(h('span', 'inh', ...chips), h('span', 'from', 'from ' + fromName(c.rowFrom)));
     else el.append(...chips);
   }
@@ -1934,7 +1943,11 @@ function renderRules() {
   const top = h('div', 'rc span');
   top.title = SCENE_GROUPS[1][1];
   for (const [ev, label] of SCENE_GROUPS[1][3]) {
-    const r = sceneRow(ev), g = h('span', 'topev' + (selCell.ev === ev ? ' sel' : ''), h('b', null, label), ...r.presets.map((p) => sceneChip(p, true)));
+    const r = sceneRow(ev), g = h('span', 'topev' + (selCell.ev === ev ? ' sel' : ''), h('b', null, label), ...r.presets.map((p, pos) => {
+      const chip = sceneChip(p, true);
+      sceneDrag(chip, { from: 'row', ev, pos });
+      return chip;
+    }));
     if (nowKey === ev) g.append(h('span', 'badge', 'NOW'));
     g.dataset.ev = ev;
     g.addEventListener('click', (e) => { e.stopPropagation(); selectCell(ev, null); });
@@ -2072,39 +2085,59 @@ function tlLanes(blocks, x, tiers, energy, mic) {
   const lane = (cls) => h('div', 'tlane ' + cls);
   const L = { tr: lane('tr'), ph: lane('ph'), cs: lane('cs'), bx: lane('bx') };
   for (const b of blocks) {
-    const at = (el) => {
-      el.style.left = x(b.start) + '%';
-      el.style.width = 'calc(' + (x(b.end) - x(b.start)) + '% - 2px)';
-      if (b.past) el.classList.add('past');
-      return el;
-    };
-    if (!b.ev) { L.ph.append(at(h('div', 'blk ph nophrase', 'no phrase'))); continue; }
-    const t = tiers ? b.tier : null, own = keyOf(b.ev, t);
-    let c = ruleCell(b.ev, t);
+    if (!b.ev) continue;
+    b.t = tiers ? b.tier : null;
+    b.own = keyOf(b.ev, b.t);
+    let c = ruleCell(b.ev, b.t);
     if (b.now) {
       // The console keeps the latched row until the next phrase, and the box keeps the picks of the pilot.
       const sc = status.scene, au = status.auto;
       if (sc && sc.row === b.ev) c = Object.assign({}, c, { row: sceneRow(keyOf(sc.row, sc.tier)) });
       if (tiers && au && show) c.moves = show.auto.moves.flatMap((m, i) => ((au.moves >> i) & 1 ? [{ i, from: null }] : []));
     }
-    const src = c.row ? keyOf(b.ev, c.row.tier || null) : own;
-    const pick = (el) => {
-      at(el);
-      if (sel && (own === sel || src === sel)) el.classList.add('out');
-      el.addEventListener('click', () => selectCell(b.ev, t));
-      return el;
-    };
-    if (tiers && t) {
-      const e = h('div', 'blk tr', tierName(t));
-      e.style.setProperty('--tc', 'var(--tc' + TIER_KEYS.indexOf(t) + ')');
-      L.tr.append(pick(e));
+    b.c = c;
+    b.src = c.row ? keyOf(b.ev, c.row.tier || null) : b.own;
+  }
+  // A lane shows one block for neighbours with the same content. A click picks the phrase under the pointer.
+  const lay = (lane, key, make) => {
+    const runs = [];
+    for (const b of blocks) {
+      const k = key(b), r = runs[runs.length - 1];
+      if (k == null) { runs.push(null); continue; }
+      if (r && r.k === k && r.list[r.list.length - 1].end >= b.start - 100) r.list.push(b);
+      else runs.push({ k, list: [b] });
     }
+    for (const r of runs) {
+      if (!r) continue;
+      const a = r.list[0], z = r.list[r.list.length - 1], el = make(a);
+      el.style.left = x(a.start) + '%';
+      el.style.width = 'calc(' + (x(z.end) - x(a.start)) + '% - 2px)';
+      if (z.past) el.classList.add('past');
+      if (!a.ev) { lane.append(el); continue; }
+      if (sel && r.list.some((b) => b.own === sel || b.src === sel)) el.classList.add('out');
+      el.addEventListener('click', (e) => {
+        const box = el.getBoundingClientRect(), f = (e.clientX - box.left) / box.width;
+        const b = r.list.find((b) => x(b.end) >= x(a.start) + f * (x(z.end) - x(a.start))) || z;
+        selectCell(b.ev, b.t);
+      });
+      lane.append(el);
+    }
+  };
+  lay(L.ph, (b) => (b.ev ? b.ev + (b.guess ? '~' : '') : '-'), (b) => {
+    if (!b.ev) return h('div', 'blk ph nophrase', 'no phrase');
     const p = h('div', 'blk ph' + (b.guess ? ' guess' : ''), evName(b.ev));
     p.style.setProperty('--pc', PHRASE_COLOURS[b.ev.toUpperCase()] || '#555');
-    L.ph.append(pick(p));
-    L.cs.append(pick(h('div', 'blk cs', ...(c.row ? [sceneChip(c.row.presets[0], true), c.row.presets.length > 1 && h('small', null, '+' + (c.row.presets.length - 1))] : [h('span', 'from', '—')]))));
-    if (tiers && show) L.bx.append(pick(h('div', 'blk bx', ...c.moves.map(({ i }) => moveChip(show.auto.moves[i], 0)))));
-  }
+    return p;
+  });
+  if (tiers) lay(L.tr, (b) => (b.ev && b.t) || null, (b) => {
+    const e = h('div', 'blk tr', tierName(b.t));
+    e.style.setProperty('--tc', 'var(--tc' + TIER_KEYS.indexOf(b.t) + ')');
+    return e;
+  });
+  lay(L.cs, (b) => (b.ev ? (b.c.row ? b.c.row.presets.join() : '-') : null),
+    (b) => h('div', 'blk cs', ...(b.c.row ? [sceneChip(b.c.row.presets[0], true), b.c.row.presets.length > 1 && h('small', null, '+' + (b.c.row.presets.length - 1))] : [h('span', 'from', '—')])));
+  if (tiers && show) lay(L.bx, (b) => (b.ev ? b.c.moves.map((m) => m.i).join() : null),
+    (b) => h('div', 'blk bx', ...b.c.moves.map(({ i }) => moveChip(show.auto.moves[i], 0))));
   const en = lane('en');
   if (energy && energy.length > 1) {
     // Only numbers go into the markup.
@@ -2155,6 +2188,11 @@ function renderMicTimeline(box, tiers) {
     h('div', 'hint', 'Click a block to edit its rule. The outlined blocks use the same rule.'));
 }
 
+// The sticky rule editor sits under the sticky live strip.
+new ResizeObserver(() => document.documentElement.style.setProperty('--liveh',
+  Math.max(...[...document.querySelectorAll('.live')].map((e) => e.offsetHeight)) + 'px'))
+  .observe(document.getElementById('live'));
+
 function renderTimeline() {
   const box = $('tl');
   if (!box || !scenes || !status) return;
@@ -2196,13 +2234,19 @@ function renderTimeline() {
     if (other && ow) {
       const o = deckPhrases(other, ow), olen = other.track_len_ms;
       const ot = tiers && au && au.spots ? forecast(o.list, ow.energy, olen, other.bpm || status.master.bpm, au.spots, au.tier, au.pinned) : [];
-      const strip = h('div', 'tlstrip', ...(olen ? o.list : []).map((p, i) => {
+      const runs = [];
+      (olen ? o.list : []).forEach((p, i) => {
+        const r = runs[runs.length - 1];
+        if (r && r.ev === p.ev && r.t === ot[i] && r.end >= p.start - 100) r.end = p.end;
+        else runs.push({ ev: p.ev, t: ot[i], start: p.start, end: p.end });
+      });
+      const strip = h('div', 'tlstrip', ...runs.map((p) => {
         const b = h('div', 'blk ph' + (o.guess ? ' guess' : ''), evName(p.ev));
         b.style.left = (p.start / olen * 100) + '%';
         b.style.width = 'calc(' + ((p.end - p.start) / olen * 100) + '% - 2px)';
         b.style.setProperty('--pc', PHRASE_COLOURS[p.ev.toUpperCase()] || '#555');
-        if (ot[i]) b.style.borderBottom = '3px solid var(--tc' + TIER_KEYS.indexOf(ot[i]) + ')';
-        b.addEventListener('click', () => PHRASES.includes(p.ev) && selectCell(p.ev, ot[i] || null));
+        if (p.t) b.style.borderBottom = '3px solid var(--tc' + TIER_KEYS.indexOf(p.t) + ')';
+        b.addEventListener('click', () => PHRASES.includes(p.ev) && selectCell(p.ev, p.t || null));
         return b;
       }));
       parts.push(h('div', 'tlnext', h('b', null, 'Next · deck ' + other.num), ' · ' + (other.track || '—') + (o.list.length ? '' : ' · no phrases yet')), strip);
@@ -2227,6 +2271,7 @@ function sceneDrag(chip, src) {
         ghost = h('div', 'ghost', ...list.map((i) => { const c = sceneChip(i, true); c.classList.add('sel'); return c; }));
         document.body.append(ghost);
       }
+      ghost.classList.toggle('copy', src.from !== 'palette' && (!!src.copy || e.shiftKey));
       ghost.style.left = (e.clientX + 8) + 'px';
       ghost.style.top = (e.clientY + 8) + 'px';
       const t = document.elementFromPoint(e.clientX, e.clientY);
@@ -2303,29 +2348,31 @@ function sceneDrop(src, target, e) {
   }
   const preset = sceneRow(src.ev).presets[src.pos];
   const hold = sceneRow(src.ev).holds[src.pos];
+  // Shift at the drop copies the preset. The source row keeps it.
+  const copy = !!src.copy || e.shiftKey;
   if (to === src.ev) {
     // Reorder: put the chip before the chip under the pointer, or at the end.
     const under = document.elementFromPoint(e.clientX, e.clientY);
-    const chip = under && under.closest('.drop .chip');
-    if (!target.classList.contains('drop')) return renderScenes();
+    let chip = under && under.closest('.chip');
+    if (chip && !target.contains(chip)) chip = null;
     const chips = [...target.querySelectorAll('.chip')];
     sceneEdit(to, (r) => {
-      rowRemove(r, src.pos);
+      if (!copy) rowRemove(r, src.pos);
       let at = chip ? chips.indexOf(chip) : r.presets.length;
-      if (chip && at > src.pos) at -= 1;
+      if (!copy && chip && at > src.pos) at -= 1;
       r.presets.splice(at, 0, preset);
       r.holds.splice(at, 0, hold);
     });
     return;
   }
   // A chip that leaves its row moves to the other row, or goes away when it lands outside a row.
-  sceneEdit(src.ev, (r) => rowRemove(r, src.pos));
+  if (!copy) sceneEdit(src.ev, (r) => rowRemove(r, src.pos));
   if (to) sceneEdit(to, (r) => rowAdd(r, [preset], hold));
 }
 
 // A click outside the hold popover, or Escape, closes it. A click on a row chip toggles it.
 document.addEventListener('pointerdown', (e) => {
-  if (holdPop && !e.target.closest('.holdpop, .drop .chip')) { holdPop = null; renderScenes(); }
+  if (holdPop && !e.target.closest('.holdpop, .drop .chip, .rc .chip, .topev .chip')) { holdPop = null; renderScenes(); }
 });
 
 $('scone').addEventListener('click', () => { if (scenes) { scenes.one_at_a_time = !scenes.one_at_a_time; sceneSave(); } });
