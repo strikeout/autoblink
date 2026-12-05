@@ -76,6 +76,14 @@ impl HostPilot {
         self.auto.on && !was_on
     }
 
+    /// The tier for the scene rows while the autopilot is on, else `None`.
+    pub fn tier_now(&self, f: &Facts) -> Option<Tier> {
+        if !self.on() {
+            return None;
+        }
+        self.pilot.tier_now(f.bpm, f.energy)
+    }
+
     /// Runs the pilot for one pass. `events` are the event counters of the scene engine.
     pub fn tick(&mut self, now_ms: u64, facts: Facts, events: &[u8; 16], dmx: Option<&DmxTx>) {
         let pin = self.ctl.pin.swap(PIN_NONE, Ordering::Relaxed);

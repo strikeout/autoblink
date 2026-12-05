@@ -127,6 +127,12 @@ impl Lights {
         self.layers.retain(|l| l.preset != preset);
     }
 
+    /// The autopilot takes over. The layers and the bursts of the scenes end. A test look stays.
+    pub fn clear_scenes(&mut self) {
+        self.layers.retain(|l| l.manual);
+        self.bursts.clear();
+    }
+
     /// An event of the scenes fired a preset.
     pub fn fired(&mut self, show: &Show, event: Event, preset: u8, now_ms: u64) {
         if event.is_phrase_event() {
@@ -1054,5 +1060,17 @@ mod tests {
         };
         l.frame(&s, None, &live, 0, &mut out);
         assert_eq!(out[9], 0);
+    }
+
+    #[test]
+    fn clear_scenes_ends_the_layers() {
+        let show = Show::default();
+        let mut l = Lights::default();
+        l.on(3, 0);
+        l.fired(&show, Event::Drop, 3, 0);
+        l.test(&show, 4, 0);
+        l.clear_scenes();
+        assert!(l.layers.iter().all(|x| x.manual));
+        assert_eq!(l.layers.len(), 1);
     }
 }

@@ -59,6 +59,8 @@ pub enum DmxMsg {
     Test(u8),
     /// The page stops the look of a preset.
     Clear(u8),
+    /// The autopilot takes over. The box looks of the scenes end.
+    ClearScenes,
     /// The fog button of the page.
     Fog,
     /// The page aims a head by hand.
@@ -333,6 +335,7 @@ async fn run(task: Task) {
                     DmxMsg::Fired(e, p) => lights.fired(&show, e, p, now_ms),
                     DmxMsg::Test(p) => lights.test(&show, p, now_ms),
                     DmxMsg::Clear(p) => lights.clear(p),
+                    DmxMsg::ClearScenes => lights.clear_scenes(),
                     DmxMsg::Fog => lights.fog(now_ms),
                     DmxMsg::Aim { fixture, pan, tilt } => lights.aim(fixture, pan, tilt, now_ms),
                     DmxMsg::Beat {

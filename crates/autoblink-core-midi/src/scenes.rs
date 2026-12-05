@@ -985,7 +985,7 @@ impl Scenes {
     }
 
     /// Sends the note off of each held note and each open flash, and drops the pending triggers.
-    /// The light autopilot calls it before it mutes the engine. Thus no preset stays on.
+    /// The engine calls it when the scenes turn off. Thus no preset stays on.
     pub fn release_all(&mut self, out: &mut impl FnMut(Out)) {
         for (_, ch, note) in self.flashes.drain(..) {
             out(Out::NoteOff { ch, note });
