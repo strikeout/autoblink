@@ -46,10 +46,13 @@ pub struct Settings {
     box_changed: Option<Instant>,
 }
 
+/// The NVS key of the scenes blob.
+const SCENES_BLOB: &str = "scenesb";
+
 impl Settings {
     pub fn new(partition: EspDefaultNvsPartition, default_ssid: String) -> anyhow::Result<Self> {
         let nvs = EspNvs::new(partition, "xdj", true)?;
-        // The scenes need more than the MIDI configuration: up to about 3 KB.
+        // The buffer of the strings: the MIDI configuration, the box settings and the old scenes.
         let mut buf = vec![0u8; 4096];
         let midi = nvs
             .get_str("midi", &mut buf)
@@ -57,12 +60,25 @@ impl Settings {
             .flatten()
             .and_then(|s| serde_json::from_str(s).ok())
             .unwrap_or_default();
-        let mut scenes: ScenesConfig = nvs
-            .get_str("scenes", &mut buf)
-            .ok()
-            .flatten()
-            .and_then(|s| serde_json::from_str(s).ok())
-            .unwrap_or_default();
+        // Since 1.43.0 the scenes are a blob (key `scenesb`). An NVS string holds at most 4000
+        // bytes, and a rule table with tier rows is longer. Firmware 1.42 and older kept a string
+        // (key `scenes`).
+        let blob = nvs.blob_len(SCENES_BLOB).ok().flatten().and_then(|n| {
+            let mut b = vec![0u8; n];
+            nvs.get_blob(SCENES_BLOB, &mut b)
+                .ok()
+                .flatten()
+                .map(<[u8]>::to_vec)
+        });
+        let mut scenes: ScenesConfig = match blob {
+            Some(b) => serde_json::from_slice(&b).ok(),
+            None => nvs
+                .get_str("scenes", &mut buf)
+                .ok()
+                .flatten()
+                .and_then(|s| serde_json::from_str(s).ok()),
+        }
+        .unwrap_or_default();
         scenes.sanitize();
         let mut box_cfg: BoxConfig = nvs
             .get_str("box", &mut buf)
@@ -291,8 +307,8 @@ impl Settings {
             .is_some_and(|t| t.elapsed() >= SAVE_DELAY)
         {
             self.scenes_changed = None;
-            let json = serde_json::to_string(&*self.scenes.lock().unwrap());
-            self.save_json("scenes", json, "scenes");
+            let json = serde_json::to_vec(&*self.scenes.lock().unwrap());
+            self.save_scenes(json);
         }
         if self.box_changed.is_some_and(|t| t.elapsed() >= SAVE_DELAY) {
             self.box_changed = None;
@@ -333,6 +349,20 @@ impl Settings {
     pub fn save_mic_offset(&self, us: i32) {
         if let Err(e) = self.nvs.set_i32("mic", us) {
             log::warn!("Cannot save the mic offset: {e}");
+        }
+    }
+
+    /// Writes the scenes as a blob. After the first write, the old string of 1.42 and older goes.
+    fn save_scenes(&self, json: serde_json::Result<Vec<u8>>) {
+        match json
+            .map_err(anyhow::Error::from)
+            .and_then(|j| Ok(self.nvs.set_blob(SCENES_BLOB, &j)?))
+        {
+            Ok(()) => {
+                let _ = self.nvs.remove("scenes");
+                log::info!("The scenes are saved");
+            }
+            Err(e) => log::warn!("Cannot save the scenes: {e}"),
         }
     }
 

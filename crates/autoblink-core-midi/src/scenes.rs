@@ -2162,6 +2162,28 @@ mod tests {
     }
 
     #[test]
+    fn autopilot_off_keeps_the_held_note_of_a_tier_row() {
+        let mut peak = tier_row(Event::Drop, Tier::Peak, &[5]);
+        peak.gate = Gate::Hold;
+        let c = cfg(vec![peak]);
+        let mut s = Scenes::default();
+        assert_eq!(fire_at(&mut s, &c, Some(Tier::Peak), 0, 8), [5]);
+        // The autopilot turns off: the tier goes to None in the same phrase, and the beats go on.
+        let mut out = Vec::new();
+        s.update(&c, 1500, &at(None, 0, 8), &mut |o| out.push(o));
+        s.beat(&c, 2000, 1, &mut |o| out.push(o));
+        s.beat(&c, 2500, 2, &mut |o| out.push(o));
+        // The next phrase has no row without a tier, so nothing replaces the held note.
+        s.update(&c, 3000, &at(None, 1, 8), &mut |o| out.push(o));
+        assert!(
+            !out.iter()
+                .any(|o| matches!(o, Out::NoteOff { note: 5, .. })),
+            "{out:?}"
+        );
+        assert!(notes(&out).is_empty(), "{out:?}");
+    }
+
+    #[test]
     fn sanitize_keeps_one_row_per_event_and_tier() {
         let many: Vec<u8> = (0..12).collect();
         let mut c = cfg(vec![

@@ -1886,17 +1886,8 @@ function ruleCellView(ev, t, tiers, nowCell, live) {
     if (mf.length) el.append(h('span', 'from', 'moves from ' + mf.map(fromName).join(', ')));
   }
   if (!c.row && !(tiers && c.moves.length)) el.append(h('span', 'from', t ? 'empty' : 'no scene'));
-  el.addEventListener('click', () => {
-    // With a selection in the palette, a click adds it to the row of the cell.
-    if (ev && sceneSel.size) {
-      const add = [...sceneSel].sort((a, b) => a - b);
-      sceneSel.clear();
-      selCell = { ev, tier: t };
-      sceneEdit(keyOf(ev, t), (r) => rowAdd(r, add));
-      return;
-    }
-    selectCell(ev, t);
-  });
+  // A click only selects the cell. A preset goes into a cell by a drag, or by a tap on the row of the editor.
+  el.addEventListener('click', () => selectCell(ev, t));
   return el;
 }
 
@@ -2088,7 +2079,14 @@ function tlLanes(blocks, x, tiers, energy, mic) {
       return el;
     };
     if (!b.ev) { L.ph.append(at(h('div', 'blk ph nophrase', 'no phrase'))); continue; }
-    const t = tiers ? b.tier : null, c = ruleCell(b.ev, t), own = keyOf(b.ev, t);
+    const t = tiers ? b.tier : null, own = keyOf(b.ev, t);
+    let c = ruleCell(b.ev, t);
+    if (b.now) {
+      // The console keeps the latched row until the next phrase, and the box keeps the picks of the pilot.
+      const sc = status.scene, au = status.auto;
+      if (sc && sc.row === b.ev) c = Object.assign({}, c, { row: sceneRow(keyOf(sc.row, sc.tier)) });
+      if (tiers && au && show) c.moves = show.auto.moves.flatMap((m, i) => ((au.moves >> i) & 1 ? [{ i, from: null }] : []));
+    }
     const src = c.row ? keyOf(b.ev, c.row.tier || null) : own;
     const pick = (el) => {
       at(el);
@@ -2175,12 +2173,14 @@ function renderTimeline() {
   const trs = tiers ? deckTiers(d, w, list) : list.map(() => null);
   const other = decks.find((x) => x.num !== d.num && x.wave != null), ow = other && waves.get(other.num);
   const cur = list.findIndex((p) => ph >= p.start && ph < p.end);
-  const key = [d.num, w && w.id, list.length, !!(w && w.energy), len, tiers, rulesVer, trs.join(), cur, JSON.stringify(selCell),
+  const sc = status.scene || {};
+  const key = [d.num, w && w.id, list.length, !!(w && w.energy), len, tiers, rulesVer, trs.join(), cur, JSON.stringify(selCell), sc.row, sc.tier, au && au.moves,
     other && other.num, ow && ow.id, ow && ow.phrases.length, ow && !!ow.energy, au && au.pinned, decks.map((x) => x.num + ':' + x.master + x.playing).join()].join('|');
   if (key !== tlKey && len) {
     tlKey = key;
     const x = (ms) => Math.max(0, Math.min(len, ms)) / len * 100;
-    const blocks = list.map((p, i) => ({ ev: PHRASES.includes(p.ev) ? p.ev : null, tier: trs[i], start: p.start, end: p.end, past: ph != null && p.end <= ph, guess }));
+    const now = d.master && d.playing;
+    const blocks = list.map((p, i) => ({ ev: PHRASES.includes(p.ev) ? p.ev : null, tier: trs[i], start: p.start, end: p.end, past: ph != null && p.end <= ph, guess, now: now && i === cur }));
     const energy = w.energy ? Array.from(w.energy, (v, i) => [(i + 0.5) / w.energy.length * len, v]) : null;
     const { grid } = tlLanes(blocks, x, tiers, energy);
     const btns = decks.filter((x) => x.wave != null).map((x) => {
@@ -3525,8 +3525,8 @@ function drvPick(v) {
   if (!scenes || v === drvNow()) return;
   if (status && status.master.playing && !confirm('A deck plays. Change the driver of the lights now?')) return;
   if (a && a.on !== (v === 'auto')) showEdit(() => { a.on = v === 'auto'; });
-  // The autopilot pauses the rows, so the rows keep their switch.
-  if (v !== 'auto' && scenes.enabled !== (v === 'manual')) { scenes.enabled = v === 'manual'; sceneSave(); }
+  // The scene engine sends the console notes in Manual rules and in Autopilot.
+  if (scenes.enabled !== (v !== 'off')) { scenes.enabled = v !== 'off'; sceneSave(); }
 }
 
 /** The names of the outside sources of the status field dmx.source. */
