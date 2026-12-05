@@ -302,8 +302,23 @@ input.num.text{width:150px;text-align:left}
 #phonelink{font-size:12px;color:var(--accent)}
 #p-auto .lbl{font-size:10px;text-transform:uppercase;letter-spacing:1.3px;color:var(--muted);margin:10px 0 6px}
 #p-auto b{font-weight:500;color:var(--text)}
-.aplive{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px;background:#151524;border:1px solid var(--border);border-radius:10px;padding:10px 14px 18px;margin-bottom:12px;color:var(--muted)}
-.aplive:empty,#apform:empty{display:none}
+.aplive{display:flex;flex-wrap:wrap;align-items:center;gap:10px 24px;background:#151524;border:1px solid var(--border);border-radius:10px;padding:10px 14px;color:var(--muted)}
+.aplive .nw{display:flex;flex-direction:column;gap:4px;min-width:0;align-self:flex-start}
+.aplive .nw>small,.lvcard small{font-size:9px;letter-spacing:1.5px;text-transform:uppercase;color:var(--dim)}
+.aplive .nw>b{color:var(--text);font-size:15px}
+.nwe{display:flex;gap:8px;align-items:center}
+.nwc{display:flex;flex-wrap:wrap;gap:4px;align-items:center;min-height:20px}
+.nwc .from{color:var(--dim)}
+.nwbtn{margin-left:auto;display:flex;gap:10px;align-items:center}
+#nwblack{border-color:var(--danger);color:var(--danger);font-weight:700;letter-spacing:1px;padding:8px 14px;touch-action:none;user-select:none;-webkit-user-select:none}
+#nwblack.on{background:var(--danger);color:#000}
+.lvcard{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px 14px;background:#151524;border:1px solid var(--border);border-radius:12px;padding:12px}
+.lvcard>div{display:flex;flex-direction:column;gap:4px;min-width:0}
+.lvcard>div>b{font-size:20px;color:var(--text)}
+.lvcard .lvwide{grid-column:1/-1}
+.lvcard .apmeter{width:100%;margin-top:4px}
+#lvtier{color:var(--tc,var(--text))}
+#apform:empty{display:none}
 .aplive .on{color:var(--play);font-weight:700;letter-spacing:1px}
 .aplive .tier{padding:3px 10px;border-radius:20px;font-weight:700;font-size:12px;color:var(--tc);background:color-mix(in srgb,var(--tc) 18%,transparent)}
 .aplive .next{margin-left:auto;color:var(--flash)}
@@ -507,6 +522,12 @@ body.busy #lvs{display:none!important}
 </div>
 <div id="lvs">
   <div class="lvh"><b id="lvtier">-</b><span><span id="lvbpm" class="mono">-</span> BPM</span><a href="#live">Exit</a></div>
+  <div id="lvcard" class="lvcard">
+    <div><small>Phrase</small><b id="lvph">-</b></div>
+    <div><small>Console scene</small><span id="lvcs" class="nwc"></span></div>
+    <div class="lvwide"><small>Energy tonight</small><span class="apmeter"><i id="lvmeter"></i></span></div>
+    <div class="lvwide"><small>Box adds</small><span id="lvbx" class="nwc"></span></div>
+  </div>
   <div class="lvt" id="lvt"></div>
   <button id="lvb">BLACKOUT</button>
   <div class="lvt"><button id="lvs2">STROBE</button><button id="lvf">FOG</button></div>
@@ -561,8 +582,16 @@ body.busy #lvs{display:none!important}
   </div>
 
   <details id="p-auto" class="panel wide" data-cap="auto" data-mode="lights" hidden open>
-    <summary><h2>Autopilot <span class="aphd"><button id="lvlink" title="Big buttons for a phone: tier, blackout, strobe and fog.">Phone screen</button></span></h2></summary>
-    <div id="aplive" class="aplive"></div>
+    <summary><h2>Now <span class="aphd"><button id="lvlink" title="Big buttons for a phone: tier, blackout, strobe and fog.">Phone screen</button></span></h2></summary>
+    <div id="aplive" class="aplive">
+      <div class="nw"><small>Who drives</small><b id="nwdrv">-</b></div>
+      <div class="nw"><small>Phrase</small><b id="nwph">-</b></div>
+      <div class="nw"><small>Energy</small><span class="nwe"><span id="nwtier" class="tier"></span><b id="nwspot" class="mono"></b></span><span class="apmeter"><i id="nwmeter"></i></span></div>
+      <div class="nw"><small>Console scene</small><span id="nwcs" class="nwc"></span></div>
+      <div class="nw"><small>Box adds</small><span id="nwbx" class="nwc"></span></div>
+      <span id="nwnext" class="next"></span>
+      <div class="nwbtn"><span id="nwpin" class="seg"></span><button id="nwblack" title="Hold for a blackout of all lights. B on the keyboard does the same.">BLACKOUT</button></div>
+    </div>
   </details>
 
   <details id="p-rules" class="panel wide" data-cap="scenes" data-mode="lights" open>
@@ -756,7 +785,8 @@ function syncDmx() {
   $('boxbar').hidden = !box;
   // The live screen sends to this server. Without the capability, its buttons do nothing.
   $('lvt').hidden = !caps.has('auto') || !!box;
-  $('lvb').hidden = $('lvs2').hidden = $('lvf').hidden = !own || !!box;
+  $('lvb').hidden = $('lvs2').hidden = $('lvf').hidden = $('nwblack').hidden = !own || !!box;
+  $('nwpin').hidden = $('lvt').hidden;
   $('phonelink').hidden = $('lvt').hidden && $('lvb').hidden;
   if (box) $('boxlink').href = 'http://' + box + '/';
   const lan = !['127.0.0.1', 'localhost'].includes(location.hostname) && !BOX;
@@ -825,8 +855,8 @@ function onStatus(s) {
   if (show) {
     const a = s.auto, k = a ? [a.on, a.tier, a.moves].join() : '';
     if (k !== apKey && !apDragging) { apKey = k; renderAutoView(); }
-    renderAutoLive();
   }
+  renderAutoLive();
   const sk = s.scene ? [s.scene.row, s.scene.tier, s.scene.phrase].join() : '';
   if (sk !== rulesKey) { rulesKey = sk; renderRules(); }
   if (s.decks) renderDecks(s);
@@ -2366,7 +2396,7 @@ async function loadShow() {
     show = null;
     lookOpen = null;
     $('lookedit').hidden = true;
-    for (const id of ['ltpatch', 'ltgroups', 'ltpos', 'ltidle', 'apform', 'apdrop', 'aplive']) $(id).replaceChildren();
+    for (const id of ['ltpatch', 'ltgroups', 'ltpos', 'ltidle', 'apform', 'apdrop']) $(id).replaceChildren();
     renderScenes();
     toast('The show did not load: ' + e.message);
   }
@@ -2580,24 +2610,36 @@ function renderAuto() {
   renderDrv();
 }
 
-/** The live line: one status message, no show edit. */
+/** The now strip of the Lights tab and the card of the phone screen: one status, no show edit. */
+let nowChips = '';
 function renderAutoLive() {
-  const a = show && show.auto, el = $('aplive');
-  if (!a || $('p-auto').hidden) return el.replaceChildren();
-  const s = status && status.auto;
-  if (!s) return el.replaceChildren(h('span', 'on', a.on ? '● AUTOPILOT' : '○ MANUAL RULES'));
-  const ti = ['calm', 'groove', 'peak'].indexOf(s.tier), bpm = status.master.bpm;
-  const names = a.moves.filter((_, i) => (s.moves >> i) & 1).map((m) => apMove(m)[1]);
-  const meter = h('span', 'apmeter', h('i'), h('small', null, 'quietest tonight'), h('small', null, 'hardest tonight'));
-  meter.firstChild.style.left = s.spot + '%';
-  const tier = h('span', 'tier', TIERS[ti] ? TIERS[ti][0].toUpperCase() : '');
-  tier.style.setProperty('--tc', 'var(--tc' + ti + ')');
-  const next = [s.pinned && 'pinned: ' + s.pinned, s.drop_in_beats != null && 'drop in ~' + Math.max(1, Math.round(s.drop_in_beats / 4)) + ' bars'].filter(Boolean).join(' · ');
-  el.replaceChildren(...[
-    h('span', 'on', s.on ? '● AUTOPILOT' : '○ MANUAL RULES'), ti >= 0 && tier,
-    bpm > 0 && h('span', null, h('b', 'mono', bpm.toFixed(0)), ' BPM'), meter,
-    names.length > 0 && h('span', null, 'Box ', h('b', null, names.join(' + '))),
-    next && h('span', 'next', next)].filter(Boolean));
+  const s = status;
+  if (!s || !scenes) return;
+  const a = s.auto, sc = s.scene, ti = a ? TIER_KEYS.indexOf(a.tier) : -1;
+  set('nwdrv', { auto: 'Autopilot', manual: 'Manual rules', off: 'Off' }[drvNow()]);
+  const ph = sc && sc.phrase ? evName(sc.phrase) + (sc.guessed ? ' (guess)' : '') : '—';
+  set('nwph', ph);
+  set('lvph', ph);
+  set('nwtier', ti >= 0 ? TIERS[ti][0].toUpperCase() : '');
+  set('nwspot', a ? String(a.spot) : '');
+  for (const id of ['nwtier', 'lvtier']) $(id).style.setProperty('--tc', ti >= 0 ? 'var(--tc' + ti + ')' : 'var(--muted)');
+  for (const id of ['nwmeter', 'lvmeter']) { $(id).hidden = !a; if (a) $(id).style.left = a.spot + '%'; }
+  set('nwnext', [a && a.pinned && 'pinned: ' + tierName(a.pinned), a && a.drop_in_beats != null && 'drop in ~' + Math.max(1, Math.round(a.drop_in_beats / 4)) + ' bars'].filter(Boolean).join(' · '));
+  // The chips change only with the scene or the moves.
+  const row = sc && sc.row && sc.step != null ? sceneRow(keyOf(sc.row, sc.tier)) : null, p = row ? row.presets[sc.step] : undefined;
+  const k = [p, a && a.moves, show && JSON.stringify(show.auto.moves), JSON.stringify(scenes.labels)].join('|');
+  if (k === nowChips) return;
+  nowChips = k;
+  const none = () => h('span', 'from', '—');
+  const cs = () => (p !== undefined ? sceneChip(p, true) : none());
+  const bx = () => {
+    const l = show && a ? show.auto.moves.flatMap((m, i) => ((a.moves >> i) & 1 ? [moveChip(m, 1)] : [])) : [];
+    return l.length ? l : [none()];
+  };
+  $('nwcs').replaceChildren(cs());
+  $('lvcs').replaceChildren(cs());
+  $('nwbx').replaceChildren(...bx());
+  $('lvbx').replaceChildren(...bx());
 }
 
 /** Drags a move to a tier. A tap calls onTap. */
@@ -3548,12 +3590,15 @@ function navSync() {
 // ---- The live panel ----
 let lvDown = false;
 const lvTiers = ['auto', 'calm', 'groove', 'peak'];
-$('lvt').replaceChildren(...lvTiers.map((t) => {
-  const b = h('button', null, t[0].toUpperCase() + t.slice(1));
-  b.dataset.t = t;
-  b.addEventListener('click', () => send({ type: 'auto_pin', tier: t }));
-  return b;
-}));
+for (const id of ['lvt', 'nwpin']) {
+  $(id).replaceChildren(...lvTiers.map((t) => {
+    const b = h('button', null, t[0].toUpperCase() + t.slice(1));
+    b.dataset.t = t;
+    b.title = t === 'auto' ? 'The energy of the music picks the tier.' : 'Holds the tier ' + t + ' for 30 minutes.';
+    b.addEventListener('click', () => send({ type: 'auto_pin', tier: t }));
+    return b;
+  }));
+}
 // The old socket closed, so the server released the blackout. A held button sets it again.
 function lvConn(on) {
   if (on && lvDown) lvBlack(true);
@@ -3562,13 +3607,16 @@ function renderLive(s) {
   const a = s.auto || {};
   set('lvtier', a.tier ? a.tier.toUpperCase() : '-');
   set('lvbpm', s.master.bpm > 0 ? s.master.bpm.toFixed(0) : '-');
-  for (const b of $('lvt').children) b.classList.toggle('on', b.dataset.t === (a.pinned || 'auto'));
+  for (const b of [...$('lvt').children, ...$('nwpin').children]) b.classList.toggle('on', b.dataset.t === (a.pinned || 'auto'));
   $('lvb').classList.toggle('on', !!(s.dmx && s.dmx.blackout));
+  $('nwblack').classList.toggle('on', !!(s.dmx && s.dmx.blackout));
 }
 const lvBlack = (on) => send({ type: 'dmx_blackout', on });
-$('lvb').addEventListener('pointerdown', (e) => { navigator.vibrate?.(30); lvDown = true; $('lvb').setPointerCapture(e.pointerId); lvBlack(true); });
-for (const t of ['pointerup', 'pointercancel', 'pointerleave']) $('lvb').addEventListener(t, () => { if (lvDown) { lvDown = false; lvBlack(false); } });
-$('lvb').addEventListener('contextmenu', (e) => e.preventDefault());
+for (const b of [$('lvb'), $('nwblack')]) {
+  b.addEventListener('pointerdown', (e) => { navigator.vibrate?.(30); lvDown = true; b.setPointerCapture(e.pointerId); lvBlack(true); });
+  for (const t of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(t, () => { if (lvDown) { lvDown = false; lvBlack(false); } });
+  b.addEventListener('contextmenu', (e) => e.preventDefault());
+}
 // Only the page that holds the blackout releases it. The flag is global on the host.
 const lvRelease = () => { if (lvDown) { lvDown = false; lvBlack(false); } };
 /** Ends the blackout and the strobe that this page holds. */
