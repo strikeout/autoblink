@@ -58,7 +58,7 @@ pub struct Fixture {
     /// The Open Fixture Library source: `<manufacturer>/<model>#<mode name>`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ofl: Option<String>,
-    /// True when this fixture is a lighting console. The autopilot sends it program changes.
+    /// True when this fixture is a lighting console. The room level of the autopilot scales it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub console: bool,
 }

@@ -13,8 +13,8 @@
 //! With the `dmx` feature, the thread also runs the pilot of the light autopilot. The pilot
 //! always runs, so that the night memory learns also while the autopilot is off. While
 //! `show.auto.on` is false, the thread drops each action of the pilot. While it is true, the
-//! scene engine sends no notes and no DMX messages. The engine still runs for its events and
-//! its status.
+//! scene engine gets the tier of the pilot and sends its notes to the console. It sends no DMX
+//! message, because the `dmx` thread shows the frame of the autopilot.
 //!
 //! The task watchdog watches the thread. When a loop pass does not end in 5 s, the firmware
 //! restarts (CONFIG_ESP_TASK_WDT_PANIC).
@@ -158,15 +158,13 @@ pub fn start(
             let beat = beat_rx.recv_front(ticks).map(|(b, _)| b);
 
             let cfg = cfg.lock().unwrap().clone();
-            // While the autopilot drives, the scene engine sends nothing.
+            // While the autopilot drives, the scene engine sends its notes and no DMX message.
             #[cfg(feature = "dmx")]
             let (quiet, take_over) = {
                 let was_on = ap.auto.on;
                 ap.refresh(&state);
                 (ap.auto.on, ap.auto.on && !was_on)
             };
-            #[cfg(not(feature = "dmx"))]
-            let quiet = false;
             let mut status = MidiStatus::default();
             let mut send = |o: Out| {
                 let mut buf = [0u8; 6];
@@ -191,16 +189,11 @@ pub fn start(
                 }
             };
 
-            // When the autopilot turns on, the engine releases its held notes and its open
-            // flashes. Without this release, the console and the `dmx` thread keep the held
-            // preset on under the autopilot.
+            // When the autopilot turns on, the box looks of the scenes end. The notes on the
+            // console stay.
             #[cfg(feature = "dmx")]
             if take_over {
-                let scenes_cfg = scenes_cfg.lock().unwrap();
-                scenes.release_all(&mut |o| {
-                    to_dmx(&dmx, &scenes_cfg, o);
-                    send(o);
-                });
+                let _ = dmx.send_back(DmxMsg::ClearScenes, 0);
             }
 
             if let Some(b) = beat {
@@ -220,11 +213,10 @@ pub fn start(
                 mapper.beat(&cfg, b.beat_in_bar, &mut send);
                 let scenes_cfg = scenes_cfg.lock().unwrap();
                 scenes.beat(&scenes_cfg, state.now_ms(), b.beat_in_bar, &mut |o| {
-                    if quiet {
-                        return;
-                    }
                     #[cfg(feature = "dmx")]
-                    to_dmx(&dmx, &scenes_cfg, o);
+                    if !quiet {
+                        to_dmx(&dmx, &scenes_cfg, o);
+                    }
                     send(o);
                 });
                 #[cfg(feature = "dmx")]
@@ -277,6 +269,7 @@ pub fn start(
                         Section::Drop => autoblink_core_midi::scenes::Event::Drop,
                     }),
                     phrase16,
+                    tier: None,
                 };
                 let snap = Snapshot {
                     device: v.device,
@@ -313,6 +306,7 @@ pub fn start(
                         bass_cut: None,
                         guess: None,
                         phrase16: m.phrase16,
+                        tier: None,
                     };
                     // The playhead and the length of the track, for the drop guess.
                     let pos = m.playhead_ms.zip(m.track_len_ms);
@@ -377,6 +371,10 @@ pub fn start(
                 mapper.update(&cfg, &snap, &mut send);
                 next_cc = Instant::now() + CC_INTERVAL;
             }
+            #[cfg(feature = "dmx")]
+            {
+                scene_in.tier = ap.tier_now(snap.bpm, facts.0);
+            }
             let scene = {
                 let scenes_cfg = scenes_cfg.lock().unwrap();
                 let test = state.scene_test.swap(u8::MAX, Ordering::Relaxed);
@@ -397,11 +395,10 @@ pub fn start(
                     let _ = dmx.send_back(DmxMsg::Test(test), 0);
                 }
                 scenes.update(&scenes_cfg, state.now_ms(), &scene_in, &mut |o| {
-                    if quiet {
-                        return;
-                    }
                     #[cfg(feature = "dmx")]
-                    to_dmx(&dmx, &scenes_cfg, o);
+                    if !quiet {
+                        to_dmx(&dmx, &scenes_cfg, o);
+                    }
                     send(o);
                 });
                 #[cfg(feature = "dmx")]
@@ -426,7 +423,6 @@ pub fn start(
                     drop_at_ms: facts.1,
                 },
                 &scene.events,
-                &mut send,
             );
 
             let mut s = state.midi.lock().unwrap();
@@ -505,6 +501,14 @@ impl Autopilot {
         }
     }
 
+    /// The tier for the scene rows while the autopilot is on, else `None`.
+    fn tier_now(&self, bpm: f64, track_energy: Option<u8>) -> Option<Tier> {
+        if !self.auto.on {
+            return None;
+        }
+        self.pilot.tier_now(bpm, track_energy)
+    }
+
     /// Runs the pilot for one pass. `events` are the event counters of the scene engine. The
     /// actions go out only while `show.auto.on` is true.
     fn tick(
@@ -513,7 +517,6 @@ impl Autopilot {
         dmx: &Queue<DmxMsg>,
         mut input: PilotInput,
         events: &[u8; 16],
-        send: &mut impl FnMut(Out),
     ) {
         let now_ms = input.now_ms;
         let pin = state.auto_pin.swap(crate::AUTO_PIN_NONE, Ordering::Relaxed);
@@ -528,11 +531,8 @@ impl Autopilot {
         }
         input.events = EventSet::from_counts(&self.events, events);
         self.events = *events;
-        let (on, ch) = (self.auto.on, self.auto.channel);
-        let mut out = |a: Action| {
-            if let Action::Program(prog) = a {
-                send(Out::Program { ch, prog });
-            }
+        let on = self.auto.on;
+        let out = |a: Action| {
             // A full queue drops the action, so that this thread does not wait.
             let _ = dmx.send_back(DmxMsg::Auto(a), 0);
         };
@@ -541,12 +541,6 @@ impl Autopilot {
         // until the next phrase change.
         if on && !self.was_on {
             let st = self.pilot.status();
-            let program = st
-                .program
-                .and_then(|i| self.auto.programs.get(usize::from(i)));
-            if let Some(p) = program {
-                out(Action::Program(p.pc));
-            }
             out(Action::Moves(st.moves));
             out(Action::Energy {
                 tier: st.tier,

@@ -11,6 +11,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::tier::Tier;
 use crate::Out;
 
 /// The maximum number of presets.
@@ -21,6 +22,8 @@ pub const EXTRA_BASE: u8 = 32;
 const MAX_EXTRA: usize = 16;
 /// The maximum number of presets in one row.
 const MAX_ROW_PRESETS: usize = 16;
+/// The maximum number of presets in one row with a tier.
+pub const MAX_TIER_ROW_PRESETS: usize = 8;
 /// The maximum number of characters in a preset label.
 const MAX_LABEL: usize = 12;
 const MAX_DECAY_MS: u16 = 10_000;
@@ -101,6 +104,14 @@ impl Event {
         )
     }
 
+    /// Returns true for the phrase buckets: Intro, Groove, Build, Drop, Break and Outro.
+    pub fn is_bucket(self) -> bool {
+        matches!(
+            self,
+            Event::Intro | Event::Groove | Event::Build | Event::Drop | Event::Break | Event::Outro
+        )
+    }
+
     /// Returns true for the rows of the Rhythm group.
     pub fn is_overlay(self) -> bool {
         matches!(
@@ -155,6 +166,10 @@ impl Default for Decay {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Row {
     pub event: Event,
+    /// The energy tier of the row. A row without a tier plays in each tier. Only a phrase bucket
+    /// row can have a tier.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tier: Option<Tier>,
     /// The 0-based preset indices, in the order of the steps. An index of `EXTRA_BASE` and up
     /// is an extra note.
     pub presets: Vec<u8>,
@@ -226,7 +241,8 @@ impl Default for ScenesConfig {
 
 impl ScenesConfig {
     /// Makes the settings valid. It clamps the numbers and cuts the labels. It removes the
-    /// presets out of range, the empty rows and a second row of an event.
+    /// presets out of range, the empty rows, a second row of an event and tier, and a tier row of
+    /// an event that is not a phrase bucket.
     pub fn sanitize(&mut self) {
         self.channel = self.channel.min(15);
         self.count = self.count.clamp(1, MAX_PRESETS);
@@ -258,7 +274,11 @@ impl ScenesConfig {
             let mut keep_entry = row.presets.iter().map(|&p| valid(p));
             row.holds.retain(|_| keep_entry.next().unwrap_or(false));
             row.presets.retain(|&p| valid(p));
-            row.presets.truncate(MAX_ROW_PRESETS);
+            row.presets.truncate(if row.tier.is_some() {
+                MAX_TIER_ROW_PRESETS
+            } else {
+                MAX_ROW_PRESETS
+            });
             row.holds.truncate(row.presets.len());
             for h in &mut row.holds {
                 *h = if h.is_finite() && *h > 0.0 {
@@ -275,17 +295,38 @@ impl ScenesConfig {
                 Decay::Beats(b) if b.is_finite() => Decay::Beats(b.clamp(0.0625, MAX_DECAY_BEATS)),
                 Decay::Beats(_) => Decay::default(),
             };
-            let keep = !row.presets.is_empty() && !seen.contains(&row.event);
-            seen.push(row.event);
+            let key = (row.event, row.tier);
+            // Only a phrase bucket row can have a tier.
+            let keep = !row.presets.is_empty()
+                && !seen.contains(&key)
+                && (row.tier.is_none() || row.event.is_bucket());
+            seen.push(key);
             keep
         });
     }
 
-    /// Returns the row of `event`, when it has presets.
+    /// Returns the row of `event` without a tier, when it has presets.
     pub fn row(&self, event: Event) -> Option<&Row> {
-        self.rows
-            .iter()
-            .find(|r| r.event == event && !r.presets.is_empty())
+        self.row_for(event, None)
+    }
+
+    /// Returns the row of `event` for the tier `tier`. For a phrase bucket, the order is the row
+    /// of the tier, then the row of each lower tier, then the row without a tier. Other events
+    /// use only the row without a tier.
+    pub fn row_for(&self, event: Event, tier: Option<Tier>) -> Option<&Row> {
+        let find = |t: Option<Tier>| {
+            self.rows
+                .iter()
+                .find(|r| r.event == event && r.tier == t && !r.presets.is_empty())
+        };
+        let mut t = tier.filter(|_| event.is_bucket());
+        while let Some(x) = t {
+            if let Some(r) = find(Some(x)) {
+                return Some(r);
+            }
+            t = x.below();
+        }
+        find(None)
     }
 
     /// Returns the preset of a note: the 0-based index, or `EXTRA_BASE` and up for an extra note.
@@ -336,6 +377,8 @@ pub struct SceneInput {
     pub guess: Option<Event>,
     /// The beat in the 16-beat block, 1 to 16. 0 means unknown.
     pub phrase16: u8,
+    /// The energy tier of the autopilot. `None` uses only the rows without a tier.
+    pub tier: Option<Tier>,
 }
 
 /// The current scene, for the page.
@@ -343,6 +386,8 @@ pub struct SceneInput {
 pub struct SceneStatus {
     /// The row of the current scene.
     pub row: Option<Event>,
+    /// The tier of the row of the current scene. `None` for a row without a tier.
+    pub tier: Option<Tier>,
     /// The position in the presets of the row that is on now.
     pub step: Option<u8>,
     /// The position of the next preset. `None` for a random order.
@@ -411,6 +456,10 @@ pub struct Scenes {
     last: [Option<u8>; EVENT_COUNT],
     /// The presets that rows sent since the last `drain_fired`: (event, preset entry).
     fired: Vec<(Event, u8)>,
+    /// The tier of the last input.
+    input_tier: Option<Tier>,
+    /// The tier when the last phrase bucket fired. The rows keep it until the next phrase.
+    latched_tier: Option<Tier>,
 }
 
 impl Default for Scenes {
@@ -433,6 +482,8 @@ impl Default for Scenes {
             events: [0; EVENT_COUNT],
             last: [None; EVENT_COUNT],
             fired: Vec::with_capacity(8),
+            input_tier: None,
+            latched_tier: None,
         }
     }
 }
@@ -445,6 +496,11 @@ fn index(e: Event) -> usize {
 }
 
 impl Scenes {
+    /// The tier of the rows: the tier of the last phrase while the input has a tier.
+    fn tier(&self) -> Option<Tier> {
+        self.input_tier.and(self.latched_tier)
+    }
+
     /// Call on each beat of the master. It fires one overlay: the fill-in, the phrase change, the
     /// downbeat or the beat, in this order of priority. Only a row with presets counts. On beat 1,
     /// it also steps the rows that step every N bars.
@@ -481,7 +537,8 @@ impl Scenes {
             self.count(Event::PhraseChange);
         }
 
-        let has = |e| cfg.row(e).is_some();
+        let tier = self.tier();
+        let has = |e| cfg.row_for(e, tier).is_some();
         let overlay = if from_status {
             None
         } else if fill_next && has(Event::Fill) {
@@ -512,6 +569,10 @@ impl Scenes {
         s: &SceneInput,
         out: &mut impl FnMut(Out),
     ) {
+        self.input_tier = s.tier;
+        if s.tier.is_none() {
+            self.latched_tier = None;
+        }
         self.tick(cfg, now_ms, out);
         if !cfg.enabled {
             self.release_all(out);
@@ -529,7 +590,7 @@ impl Scenes {
         }
         if s.device != 0 && s.playing && !p.playing {
             self.event(cfg, Event::Play, now_ms, out);
-            if cfg.row(Event::Play).is_none() {
+            if cfg.row_for(Event::Play, self.tier()).is_none() {
                 // Without a play row, the phrase row fires again below.
                 self.phrase_key = None;
                 if let (None, Some(e)) = (s.phrase, s.guess) {
@@ -557,7 +618,7 @@ impl Scenes {
             if a.idx != b.idx {
                 if self.predicted_idx != Some(b.idx) {
                     self.count(Event::PhraseChange);
-                    if cfg.row(Event::PhraseChange).is_some() {
+                    if cfg.row_for(Event::PhraseChange, self.tier()).is_some() {
                         self.fire(cfg, Event::PhraseChange, now_ms, out);
                         self.status_overlay_ms = Some(now_ms);
                     }
@@ -577,7 +638,7 @@ impl Scenes {
                 if ph.fill_beats_left == Some(0) && self.fill_key != key {
                     self.fill_key = key;
                     self.count(Event::Fill);
-                    if cfg.row(Event::Fill).is_some() {
+                    if cfg.row_for(Event::Fill, self.tier()).is_some() {
                         self.fire(cfg, Event::Fill, now_ms, out);
                         self.status_overlay_ms = Some(now_ms);
                     }
@@ -635,7 +696,10 @@ impl Scenes {
             .flashes
             .last()
             .and_then(|&(_, _, note)| cfg.preset_of(note));
-        let Some((e, row)) = self.current.and_then(|e| Some((e, cfg.row(e)?))) else {
+        let Some((e, row)) = self
+            .current
+            .and_then(|e| Some((e, cfg.row_for(e, self.tier())?)))
+        else {
             return SceneStatus {
                 phrase,
                 guessed,
@@ -654,6 +718,7 @@ impl Scenes {
         };
         SceneStatus {
             row: Some(e),
+            tier: row.tier,
             step: Some(self.current_step.min(len - 1)),
             next,
             bars_left: (row.advance > 0).then(|| row.advance.saturating_sub(c.bars)),
@@ -673,12 +738,15 @@ impl Scenes {
     /// Counts the event and fires its row.
     fn event(&mut self, cfg: &ScenesConfig, e: Event, now_ms: u64, out: &mut impl FnMut(Out)) {
         self.count(e);
+        if e.is_bucket() {
+            self.latched_tier = self.input_tier;
+        }
         self.fire(cfg, e, now_ms, out);
     }
 
     /// Fires the current preset of a row, and moves the row to its next preset.
     fn fire(&mut self, cfg: &ScenesConfig, e: Event, now_ms: u64, out: &mut impl FnMut(Out)) {
-        if !cfg.enabled || cfg.row(e).is_none() {
+        if !cfg.enabled || cfg.row_for(e, self.tier()).is_none() {
             return;
         }
         let c = &mut self.cursors[index(e)];
@@ -691,7 +759,9 @@ impl Scenes {
 
     /// Fires the row at once, also when it is busy.
     fn fire_now(&mut self, cfg: &ScenesConfig, e: Event, now_ms: u64, out: &mut impl FnMut(Out)) {
-        let Some(row) = cfg.row(e) else { return };
+        let Some(row) = cfg.row_for(e, self.tier()) else {
+            return;
+        };
         let len = row.presets.len() as u8;
         let c = &mut self.cursors[index(e)];
         let step = c.pos % len;
@@ -710,10 +780,11 @@ impl Scenes {
     /// Counts a bar in each row that steps every N bars. The current scene sends its new preset.
     fn step_bars(&mut self, cfg: &ScenesConfig, now_ms: u64, out: &mut impl FnMut(Out)) {
         let half_beat = (self.ms_per_beat / 2.0) as u64;
-        for row in cfg
-            .rows
+        let tier = self.tier();
+        for row in Event::ALL
             .iter()
-            .filter(|r| r.advance > 0 && !r.presets.is_empty())
+            .filter_map(|&e| cfg.row_for(e, tier))
+            .filter(|r| r.advance > 0)
         {
             let len = row.presets.len() as u8;
             let c = &mut self.cursors[index(row.event)];
@@ -856,7 +927,7 @@ impl Scenes {
             // A scene row that is no longer the current scene drops its queued fire.
             let fires = pending
                 && cfg.enabled
-                && cfg.row(e).is_some()
+                && cfg.row_for(e, self.tier()).is_some()
                 && (e.is_overlay() || self.current == Some(e));
             if held == Some((ch, note)) {
                 // A hold row keeps the note on.
@@ -867,7 +938,10 @@ impl Scenes {
                 self.end_note(cfg, ch, note, out);
             }
             if fires {
-                if let Some(row) = cfg.row(e).filter(|r| step && r.advance > 0) {
+                if let Some(row) = cfg
+                    .row_for(e, self.tier())
+                    .filter(|r| step && r.advance > 0)
+                {
                     let c = &mut self.cursors[i];
                     advance(c, row.order, row.presets.len() as u8, &mut self.rng);
                 }
@@ -911,7 +985,7 @@ impl Scenes {
     }
 
     /// Sends the note off of each held note and each open flash, and drops the pending triggers.
-    /// The light autopilot calls it before it mutes the engine. Thus no preset stays on.
+    /// The engine calls it when the scenes turn off. Thus no preset stays on.
     pub fn release_all(&mut self, out: &mut impl FnMut(Out)) {
         for (_, ch, note) in self.flashes.drain(..) {
             out(Out::NoteOff { ch, note });
@@ -978,6 +1052,7 @@ mod tests {
     fn row(event: Event, presets: &[u8]) -> Row {
         Row {
             event,
+            tier: None,
             presets: presets.to_vec(),
             advance: 0,
             order: Order::Up,
@@ -1020,6 +1095,7 @@ mod tests {
             bass_cut: None,
             guess: None,
             phrase16: 0,
+            tier: None,
         }
     }
 
@@ -1643,6 +1719,7 @@ mod tests {
             bass_cut: Some(false),
             guess: None,
             phrase16: 0,
+            tier: None,
         };
         s.update(&cfg, 0, &base, &mut |_| {});
         s.update(
@@ -1973,5 +2050,201 @@ mod tests {
         assert!(serde_json::to_string(&r)
             .unwrap()
             .contains("\"holds\":[2.0]"));
+    }
+
+    fn tier_row(event: Event, tier: Tier, presets: &[u8]) -> Row {
+        Row {
+            tier: Some(tier),
+            ..row(event, presets)
+        }
+    }
+
+    fn at(tier: Option<Tier>, idx: usize, code: u8) -> SceneInput {
+        SceneInput {
+            tier,
+            ..input(idx, code, 32)
+        }
+    }
+
+    /// Fires phrase `idx` of kind `code` with `tier` and gives the notes that went out.
+    fn fire_at(
+        s: &mut Scenes,
+        c: &ScenesConfig,
+        tier: Option<Tier>,
+        idx: usize,
+        code: u8,
+    ) -> Vec<u8> {
+        let mut out = Vec::new();
+        s.update(
+            c,
+            1000 + idx as u64 * 1000,
+            &at(tier, idx, code),
+            &mut |o| out.push(o),
+        );
+        notes(&out)
+    }
+
+    #[test]
+    fn tier_row_wins_over_the_row_without_tier() {
+        let c = cfg(vec![
+            row(Event::Drop, &[1]),
+            tier_row(Event::Drop, Tier::Peak, &[5]),
+        ]);
+        let mut s = Scenes::default();
+        assert_eq!(fire_at(&mut s, &c, Some(Tier::Peak), 0, 8), [5]);
+        assert_eq!(s.status(&c).tier, Some(Tier::Peak));
+    }
+
+    #[test]
+    fn missing_tier_falls_back_to_the_lower_tier_then_to_no_tier() {
+        let c = cfg(vec![
+            row(Event::Drop, &[1]),
+            tier_row(Event::Drop, Tier::Calm, &[2]),
+        ]);
+        let mut s = Scenes::default();
+        assert_eq!(fire_at(&mut s, &c, Some(Tier::Groove), 0, 8), [2]);
+        let c = cfg(vec![row(Event::Drop, &[1])]);
+        let mut s = Scenes::default();
+        assert_eq!(fire_at(&mut s, &c, Some(Tier::Peak), 0, 8), [1]);
+        assert_eq!(s.status(&c).tier, None);
+    }
+
+    #[test]
+    fn manual_ignores_tier_rows() {
+        let c = cfg(vec![tier_row(Event::Drop, Tier::Peak, &[5])]);
+        let mut s = Scenes::default();
+        assert!(fire_at(&mut s, &c, None, 0, 8).is_empty());
+    }
+
+    #[test]
+    fn overlays_ignore_the_tier() {
+        let mut c = cfg(vec![
+            tier_row(Event::Downbeat, Tier::Peak, &[4]),
+            row(Event::Downbeat, &[3]),
+        ]);
+        c.sanitize();
+        assert_eq!(c.rows.len(), 1);
+        assert_eq!(c.rows[0].tier, None);
+        let mut s = Scenes::default();
+        fire_at(&mut s, &c, Some(Tier::Peak), 0, 8);
+        let mut out = Vec::new();
+        s.beat(&c, 3000, 1, &mut |o| out.push(o));
+        assert_eq!(notes(&out), [3]);
+    }
+
+    #[test]
+    fn old_rows_without_tier_still_fire() {
+        let c: ScenesConfig =
+            serde_json::from_str(r#"{"enabled":true,"rows":[{"event":"drop","presets":[3]}]}"#)
+                .unwrap();
+        assert_eq!(
+            fire_at(&mut Scenes::default(), &c, Some(Tier::Groove), 0, 8),
+            [3]
+        );
+        assert_eq!(fire_at(&mut Scenes::default(), &c, None, 0, 8), [3]);
+        assert!(!serde_json::to_string(&c).unwrap().contains("tier"));
+    }
+
+    #[test]
+    fn tier_change_inside_a_phrase_waits_for_the_next_phrase() {
+        let mut calm = tier_row(Event::Groove, Tier::Calm, &[1, 2]);
+        calm.advance = 1;
+        let c = cfg(vec![calm, tier_row(Event::Groove, Tier::Peak, &[7, 8])]);
+        let mut s = Scenes::default();
+        assert_eq!(fire_at(&mut s, &c, Some(Tier::Calm), 0, 1), [1]);
+        // The tier goes to Peak inside the phrase. The Calm row keeps stepping.
+        let mut out = Vec::new();
+        s.update(&c, 1500, &at(Some(Tier::Peak), 0, 1), &mut |o| out.push(o));
+        s.beat(&c, 3000, 1, &mut |o| out.push(o));
+        s.beat(&c, 5000, 1, &mut |o| out.push(o));
+        assert_eq!(notes(&out), [2, 1]);
+        assert_eq!(fire_at(&mut s, &c, Some(Tier::Peak), 1, 1), [7]);
+    }
+
+    #[test]
+    fn autopilot_off_keeps_the_held_note_of_a_tier_row() {
+        let mut peak = tier_row(Event::Drop, Tier::Peak, &[5]);
+        peak.gate = Gate::Hold;
+        let c = cfg(vec![peak]);
+        let mut s = Scenes::default();
+        assert_eq!(fire_at(&mut s, &c, Some(Tier::Peak), 0, 8), [5]);
+        // The autopilot turns off: the tier goes to None in the same phrase, and the beats go on.
+        let mut out = Vec::new();
+        s.update(&c, 1500, &at(None, 0, 8), &mut |o| out.push(o));
+        s.beat(&c, 2000, 1, &mut |o| out.push(o));
+        s.beat(&c, 2500, 2, &mut |o| out.push(o));
+        // The next phrase has no row without a tier, so nothing replaces the held note.
+        s.update(&c, 3000, &at(None, 1, 8), &mut |o| out.push(o));
+        assert!(
+            !out.iter()
+                .any(|o| matches!(o, Out::NoteOff { note: 5, .. })),
+            "{out:?}"
+        );
+        assert!(notes(&out).is_empty(), "{out:?}");
+    }
+
+    #[test]
+    fn sanitize_keeps_one_row_per_event_and_tier() {
+        let many: Vec<u8> = (0..12).collect();
+        let mut c = cfg(vec![
+            tier_row(Event::Drop, Tier::Peak, &many),
+            tier_row(Event::Drop, Tier::Peak, &[1]),
+            row(Event::Drop, &many),
+        ]);
+        c.sanitize();
+        assert_eq!(c.rows.len(), 2);
+        assert_eq!(c.rows[0].presets.len(), MAX_TIER_ROW_PRESETS);
+        assert_eq!(c.rows[1].presets.len(), 12);
+    }
+
+    #[test]
+    fn full_table_fits_the_command_limit() {
+        let eight: Vec<u8> = (0..8).collect();
+        let mut rows = Vec::new();
+        for e in [
+            Event::Intro,
+            Event::Groove,
+            Event::Build,
+            Event::Drop,
+            Event::Break,
+            Event::Outro,
+        ] {
+            for t in Tier::ALL {
+                let mut r = tier_row(e, t, &eight);
+                r.holds = vec![1.5; 8];
+                r.advance = 8;
+                r.order = Order::PingPong;
+                r.gate = Gate::Flash;
+                r.decay = Decay::Beats(0.25);
+                rows.push(r);
+            }
+            rows.push(row(e, &eight));
+        }
+        for e in [
+            Event::Beat,
+            Event::Downbeat,
+            Event::PhraseChange,
+            Event::Fill,
+        ] {
+            rows.push(row(e, &eight));
+        }
+        let c = ScenesConfig {
+            enabled: true,
+            labels: vec!["Twelve chars".into(); 32],
+            count: 32,
+            extra: (0..16)
+                .map(|n| Extra {
+                    note: 100 + n,
+                    label: "Twelve chars".into(),
+                })
+                .collect(),
+            rows,
+            ..ScenesConfig::default()
+        };
+        let json = format!(
+            r#"{{"type":"scenes_set","scenes":{}}}"#,
+            serde_json::to_string(&c).unwrap()
+        );
+        assert!(json.len() < 8192, "{} bytes", json.len());
     }
 }

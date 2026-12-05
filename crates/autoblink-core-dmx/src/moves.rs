@@ -444,6 +444,7 @@ mod tests {
                 spread: Spread::Together,
                 color: None,
                 faster: false,
+                phrase: None,
                 spot: 0,
             }],
             ..Auto::default()
@@ -475,6 +476,7 @@ mod tests {
             spread: Spread::Together,
             color: None,
             faster: false,
+            phrase: None,
             spot: 0,
         }
     }

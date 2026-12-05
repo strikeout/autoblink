@@ -192,6 +192,7 @@ mod tests {
             c.scenes.channel = 3;
             c.scenes.rows = vec![Row {
                 event: Event::Intro,
+                tier: None,
                 presets: vec![2],
                 advance: 0,
                 order: Order::Up,
@@ -313,6 +314,7 @@ mod tests {
             c.scenes.enabled = true;
             c.scenes.rows = vec![Row {
                 event: Event::Beat,
+                tier: None,
                 presets: vec![5],
                 advance: 0,
                 order: Order::Up,
@@ -364,6 +366,7 @@ mod tests {
             c.scenes.enabled = true;
             c.scenes.rows = vec![Row {
                 event: Event::Beat,
+                tier: None,
                 presets: vec![5],
                 advance: 0,
                 order: Order::Up,
@@ -410,7 +413,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn autopilot_mutes_the_scene_output_and_sends_its_own_actions() {
+    async fn autopilot_keeps_the_scene_notes_and_mutes_the_scene_dmx() {
         use crate::dmx::{AutoCtl, DmxMsg};
         use autoblink_core_dmx::Action;
         use autoblink_core_midi::scenes::{Decay, Event, Gate, Order, Row};
@@ -422,6 +425,7 @@ mod tests {
             c.scenes.enabled = true;
             c.scenes.rows = vec![Row {
                 event: Event::Beat,
+                tier: None,
                 presets: vec![5],
                 advance: 0,
                 order: Order::Up,
@@ -465,10 +469,15 @@ mod tests {
         while let Ok(m) = dmx_rx.try_recv() {
             got.push(m);
         }
-        // The pilot turned on: it sends the picks, and the scene engine is mute.
+        // The pilot turned on: it sends the picks and clears the scene layers of the box. The
+        // scene engine sends its notes to the console, and no DMX message.
         assert!(
             got.iter()
                 .any(|m| matches!(m, DmxMsg::Auto(Action::Energy { .. }))),
+            "{got:?}"
+        );
+        assert!(
+            got.iter().any(|m| matches!(m, DmxMsg::ClearScenes)),
             "{got:?}"
         );
         assert!(
@@ -476,7 +485,7 @@ mod tests {
                 .any(|m| matches!(m, DmxMsg::On(_) | DmxMsg::Fired(..))),
             "{got:?}"
         );
-        assert!(!midi.get_messages().contains(&note_on(0, 5, 127).to_vec()));
+        assert!(midi.get_messages().contains(&note_on(0, 5, 127).to_vec()));
         assert!(ctl.status.lock().is_some_and(|s| s.on));
         handle.abort();
     }
@@ -1087,6 +1096,8 @@ fn scene_input(state: &SharedState, prev_guess: (u8, u32, Option<Event>)) -> Sce
         } else {
             0
         },
+        // The DMX scenes loop sets the tier of the autopilot.
+        tier: None,
     }
 }
 
@@ -1181,11 +1192,12 @@ async fn run_with_midi(
                             bpm: bp.effective_bpm,
                             at: received_at,
                         });
-                        // While the autopilot drives, the scene engine sends nothing.
+                        // While the autopilot drives, the scene engine sends its notes and no DMX
+                        // message.
                         let quiet = pilot.as_ref().is_some_and(HostPilot::on);
                         scenes.beat(&scene_cfg, now_ms(), bp.beat_in_bar, &mut |o| {
+                            send_scene(midi.as_ref(), o, &activity, vel0);
                             if !quiet {
-                                send_scene(midi.as_ref(), o, &activity, vel0);
                                 scene_to_dmx(dmx, &scene_cfg, o);
                             }
                         });
@@ -1214,8 +1226,8 @@ async fn run_with_midi(
                         dmx_send(dmx, DmxMsg::Beat { beat_in_bar, bpm, at: received_at });
                         let quiet = pilot.as_ref().is_some_and(HostPilot::on);
                         scenes.beat(&scene_cfg, now_ms(), beat_in_bar, &mut |o| {
+                            send_scene(midi.as_ref(), o, &activity, vel0);
                             if !quiet {
-                                send_scene(midi.as_ref(), o, &activity, vel0);
                                 scene_to_dmx(dmx, &scene_cfg, o);
                             }
                         });
@@ -1513,35 +1525,28 @@ async fn run_with_midi(
             let c = cfg.read();
             (c.scenes.clone(), c.midi.notes.off_vel0)
         };
-        let input = scene_input(&state, prev_guess);
+        let mut input = scene_input(&state, prev_guess);
         prev_guess = (input.device, input.track, input.guess);
         let take_over = pilot.as_mut().is_some_and(HostPilot::refresh);
         let quiet = pilot.as_ref().is_some_and(HostPilot::on);
-        // When the autopilot turns on, the engine releases its held notes and its open flashes.
-        // Without this release, the console and the DMX engine keep the held preset on.
+        let t = now_ms();
+        let facts = autopilot::facts(&state, t);
+        input.tier = pilot.as_ref().and_then(|p| p.tier_now(&facts));
+        // When the autopilot turns on, the box looks of the scenes end. The notes on the console
+        // stay, because the scene engine keeps its notes while the autopilot drives.
         if take_over {
-            scenes.release_all(&mut |o| {
-                send_scene(midi.as_ref(), o, &activity, vel0);
-                scene_to_dmx(dmx, &scene_cfg, o);
-            });
+            dmx_send(dmx, DmxMsg::ClearScenes);
         }
-        scenes.update(&scene_cfg, now_ms(), &input, &mut |o| {
+        scenes.update(&scene_cfg, t, &input, &mut |o| {
+            send_scene(midi.as_ref(), o, &activity, vel0);
             if !quiet {
-                send_scene(midi.as_ref(), o, &activity, vel0);
                 scene_to_dmx(dmx, &scene_cfg, o);
             }
         });
         fired_to_dmx(&mut scenes, dmx.filter(|_| !quiet));
         let scene = scenes.status(&scene_cfg);
         if let Some(p) = pilot.as_mut() {
-            let t = now_ms();
-            p.tick(
-                t,
-                autopilot::facts(&state, t),
-                &scene.events,
-                midi.as_ref(),
-                dmx,
-            );
+            p.tick(t, facts, &scene.events, dmx);
         }
         // The UI counters are optional. Do not wait for the lock.
         if let Some(mut act) = activity.try_lock() {

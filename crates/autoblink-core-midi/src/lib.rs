@@ -11,6 +11,7 @@ pub mod guess;
 pub mod mapper;
 pub mod scenes;
 pub mod settings;
+pub mod tier;
 
 pub use clock::Clock;
 pub use config::{Cc, MidiConfig, CC_COUNT};

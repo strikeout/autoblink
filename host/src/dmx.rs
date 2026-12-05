@@ -59,6 +59,8 @@ pub enum DmxMsg {
     Test(u8),
     /// The page stops the look of a preset.
     Clear(u8),
+    /// The autopilot takes over. The box looks of the scenes end.
+    ClearScenes,
     /// The fog button of the page.
     Fog,
     /// The page aims a head by hand.
@@ -117,11 +119,11 @@ pub struct AutoStatus {
     /// The energy spot of the music in the night, 0 to 100.
     pub spot: u8,
     pub pinned: Option<Tier>,
-    /// The index into `show.auto.programs` of the last pick.
-    pub program: Option<u8>,
     /// Bit i is 1 while `show.auto.moves[i]` runs.
     pub moves: u32,
     pub drop_in_beats: Option<u16>,
+    /// The spot of each bin of the raw energy, for the tier forecast of the page.
+    pub spots: [u8; 32],
 }
 
 impl AutoStatus {
@@ -131,9 +133,9 @@ impl AutoStatus {
             tier: s.tier,
             spot: s.spot,
             pinned: s.pinned,
-            program: s.program,
             moves: s.moves,
             drop_in_beats: s.drop_in_beats,
+            spots: s.spots,
         }
     }
 }
@@ -333,6 +335,7 @@ async fn run(task: Task) {
                     DmxMsg::Fired(e, p) => lights.fired(&show, e, p, now_ms),
                     DmxMsg::Test(p) => lights.test(&show, p, now_ms),
                     DmxMsg::Clear(p) => lights.clear(p),
+                    DmxMsg::ClearScenes => lights.clear_scenes(),
                     DmxMsg::Fog => lights.fog(now_ms),
                     DmxMsg::Aim { fixture, pan, tilt } => lights.aim(fixture, pan, tilt, now_ms),
                     DmxMsg::Beat {
