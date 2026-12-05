@@ -214,7 +214,7 @@ The output is `esp32/target/xtensa-esp32-espidf/release/autoblink-esp32`.
 - The slots of the outside frame count only in Merge and Pass, and not after a fade out. In Auto without an outside source, the output has no channel after the last light of the show. A desk that sends 512 slots gives 512 channels. Set "DMX Channels" to a number when a light flickers with 512 channels.
 - The settings 110 to 121 are firmware settings in `autoblink_core_ui::config`. NVS keeps them as JSON under the key `box`. The firmware writes them 2 s after the last change.
 - "DMX Mode" (110) is Off, Box only, Merge (the default) or Pass. The outside source is DMX IN, Art-Net or sACN (see "Network DMX in on the box"). Without an outside source, Merge and Pass send the output of the box.
-- In Merge, a show with lights uses the HTP and LTP rules of `autoblink_core_dmx::Merge` (see "Network DMX in on the box"). A show without lights uses HTP for each channel.
+- In Merge, a show with lights uses the rules of `autoblink_core_dmx::Merge` (see "Network DMX in on the box"). The Dimmer of the outside source scales the Dimmer of the box. A show without lights uses HTP for each channel.
 - The OLED DMX page shows the DMX IN frames each second and the network state in the row "Net DMX" (Art-Net or sACN). The state is "live", "no signal", or "ignored" while DMX IN has a signal. The Main page shows "Net DMX live" when DMX IN has no signal and a network sender is live. The line "Out" shows the channel and the value of the last change in the DMX output. When one frame changes more than one channel, it shows the lowest channel.
 - The status field `dmx` has `mode`, `in_fps` and `signal`, and the fields of the show engine (`layers`, `master`, `strobe_hold`, `artnet`). The firmware without the feature `dmx` sends no field `dmx`.
 - The status field `dmx` also has `in_recent` and `out_recent` (since 1.34.0). Each holds up to 5 changed channels as (channel, value, age in ms), newest first, for 3 s (`autoblink_core_dmx::Changes`). One channel has one entry. In one frame, the lowest changed channel comes first. `in_recent` shows the frame of the outside source.
@@ -398,7 +398,9 @@ The output is `esp32/target/xtensa-esp32-espidf/release/autoblink-esp32`.
 #### Merge
 
 - "DMX Mode" sets the merge (see "DMX IN, OLED and joystick").
-- The merge rule is in `autoblink_core_dmx::merge`. The channels of kind Dimmer, Red, Green, Blue, White, Amber, Uv and Strobe use HTP (the higher value wins). All other channels use LTP (the source that changed the channel last wins). The channels that no light patches and the Fog channel are LTP too. When the first frame of a source comes, it claims every non-zero channel.
+- The merge rule is in `autoblink_core_dmx::merge`. The Dimmer of the source scales the Dimmer of the box (since 1.43.1). Thus the desk fader is the master level of the box look on that light. The channels of kind Red, Green, Blue, White, Amber, Uv and Strobe use HTP (the higher value wins). All other channels use LTP (the source that changed the channel last wins). The channels that no light patches and the Fog channel are LTP too. When the first frame of a source comes, it claims every non-zero channel.
+- A desk Dimmer of 0 makes the box look on that light dark. To send the light of the desk alone, use Pass. The source does not scale a Dimmer after the last slot of its frame. A light without a Dimmer channel keeps HTP on its colour channels.
+- The fade of "Signal Loss" Fade out also fades the box look, because the faded Dimmer of the source scales it. Hold keeps the last Dimmer of the source.
 - Pass sends the outside source without the effects and the room level of the box. Only the blackout of the page dims it.
 
 ### DMX engine on the host
