@@ -192,6 +192,7 @@ mod tests {
             c.scenes.channel = 3;
             c.scenes.rows = vec![Row {
                 event: Event::Intro,
+                tier: None,
                 presets: vec![2],
                 advance: 0,
                 order: Order::Up,
@@ -313,6 +314,7 @@ mod tests {
             c.scenes.enabled = true;
             c.scenes.rows = vec![Row {
                 event: Event::Beat,
+                tier: None,
                 presets: vec![5],
                 advance: 0,
                 order: Order::Up,
@@ -364,6 +366,7 @@ mod tests {
             c.scenes.enabled = true;
             c.scenes.rows = vec![Row {
                 event: Event::Beat,
+                tier: None,
                 presets: vec![5],
                 advance: 0,
                 order: Order::Up,
@@ -422,6 +425,7 @@ mod tests {
             c.scenes.enabled = true;
             c.scenes.rows = vec![Row {
                 event: Event::Beat,
+                tier: None,
                 presets: vec![5],
                 advance: 0,
                 order: Order::Up,
@@ -1087,6 +1091,8 @@ fn scene_input(state: &SharedState, prev_guess: (u8, u32, Option<Event>)) -> Sce
         } else {
             0
         },
+        // The DMX scenes loop sets the tier of the autopilot.
+        tier: None,
     }
 }
 

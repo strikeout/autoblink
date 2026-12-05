@@ -277,6 +277,7 @@ pub fn start(
                         Section::Drop => autoblink_core_midi::scenes::Event::Drop,
                     }),
                     phrase16,
+                    tier: None,
                 };
                 let snap = Snapshot {
                     device: v.device,
@@ -313,6 +314,7 @@ pub fn start(
                         bass_cut: None,
                         guess: None,
                         phrase16: m.phrase16,
+                        tier: None,
                     };
                     // The playhead and the length of the track, for the drop guess.
                     let pos = m.playhead_ms.zip(m.track_len_ms);

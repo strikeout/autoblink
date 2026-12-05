@@ -6,51 +6,19 @@
 
 use serde::{Deserialize, Serialize};
 
+pub use autoblink_core_midi::tier::*;
+
 use crate::show::{bounded, clean_to, MAX_NAME};
 
 /// The most console programs of the autopilot.
 pub const MAX_PROGRAMS: usize = 32;
 /// The most moves of the autopilot. A `u32` bit mask holds the active moves.
 pub const MAX_MOVES: usize = 24;
-/// A spot below this value is in the tier Calm.
-pub const CALM_BELOW: u8 = 34;
-/// A spot at or above this value is in the tier Peak.
-pub const PEAK_FROM: u8 = 80;
 /// The allowed move periods in half beats: 1/2, 1, 2, 4, 8, 16 and 32 beats.
 pub const HALF_BEATS: [u8; 7] = [1, 2, 4, 8, 16, 32, 64];
 
 fn yes() -> bool {
     true
-}
-
-/// The energy band of a spot.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Tier {
-    Calm,
-    #[default]
-    Groove,
-    Peak,
-}
-
-impl Tier {
-    pub const ALL: [Tier; 3] = [Tier::Calm, Tier::Groove, Tier::Peak];
-
-    /// The tier of a spot from 0 to 100.
-    pub fn of(spot: u8) -> Tier {
-        if spot < CALM_BELOW {
-            Tier::Calm
-        } else if spot >= PEAK_FROM {
-            Tier::Peak
-        } else {
-            Tier::Groove
-        }
-    }
-
-    /// True when the spot is in this tier.
-    pub fn contains(self, spot: u8) -> bool {
-        Tier::of(spot) == self
-    }
 }
 
 /// A console program that the autopilot can select with a program change.
@@ -269,18 +237,6 @@ mod tests {
             color: [1, 2, 3],
             spot: 10,
         }
-    }
-
-    #[test]
-    fn tier_bands() {
-        assert_eq!(Tier::of(0), Tier::Calm);
-        assert_eq!(Tier::of(33), Tier::Calm);
-        assert_eq!(Tier::of(34), Tier::Groove);
-        assert_eq!(Tier::of(79), Tier::Groove);
-        assert_eq!(Tier::of(80), Tier::Peak);
-        assert_eq!(Tier::of(100), Tier::Peak);
-        assert!(Tier::Peak.contains(90));
-        assert!(!Tier::Calm.contains(90));
     }
 
     #[test]
