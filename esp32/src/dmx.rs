@@ -196,8 +196,6 @@ pub struct AutoStatus {
     /// The energy spot of the music in the night, 0 to 100.
     pub spot: u8,
     pub pinned: Option<Tier>,
-    /// The index into `show.auto.programs` of the last pick.
-    pub program: Option<u8>,
     /// Bit i is 1 while `show.auto.moves[i]` runs.
     pub moves: u32,
     pub drop_in_beats: Option<u16>,
@@ -210,7 +208,6 @@ impl AutoStatus {
             tier: s.tier,
             spot: s.spot,
             pinned: s.pinned,
-            program: s.program,
             moves: s.moves,
             drop_in_beats: s.drop_in_beats,
         }

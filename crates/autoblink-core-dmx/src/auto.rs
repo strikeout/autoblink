@@ -1,6 +1,6 @@
 //! The settings of the light autopilot.
 //!
-//! The autopilot picks console programs and DMX moves from the music energy. This module holds
+//! The autopilot picks DMX moves from the music energy. This module holds
 //! only the data model. The show keeps it as JSON. No type here has an `f32` field, because LLVM
 //! for Xtensa cannot compile one.
 
@@ -10,10 +10,8 @@ pub use autoblink_core_midi::tier::*;
 
 use autoblink_core_midi::scenes::Event;
 
-use crate::show::{bounded, clean_to, MAX_NAME};
+use crate::show::bounded;
 
-/// The most console programs of the autopilot.
-pub const MAX_PROGRAMS: usize = 32;
 /// The most moves of the autopilot. A `u32` bit mask holds the active moves.
 pub const MAX_MOVES: usize = 32;
 /// The allowed move periods in half beats: 1/2, 1, 2, 4, 8, 16 and 32 beats.
@@ -21,17 +19,6 @@ pub const HALF_BEATS: [u8; 7] = [1, 2, 4, 8, 16, 32, 64];
 
 fn yes() -> bool {
     true
-}
-
-/// A console program that the autopilot can select with a program change.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Program {
-    /// The MIDI program number, 0 to 127.
-    pub pc: u8,
-    pub name: String,
-    pub color: [u8; 3],
-    /// The energy of the program, 0 to 100.
-    pub spot: u8,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -153,10 +140,6 @@ impl Default for DropCfg {
 #[serde(default)]
 pub struct Auto {
     pub on: bool,
-    /// The MIDI channel of the program changes, 0 to 15.
-    pub channel: u8,
-    #[serde(deserialize_with = "bounded::<_, _, MAX_PROGRAMS>")]
-    pub programs: Vec<Program>,
     #[serde(deserialize_with = "bounded::<_, _, MAX_MOVES>")]
     pub moves: Vec<Move>,
     pub drop: DropCfg,
@@ -168,8 +151,6 @@ impl Default for Auto {
     fn default() -> Self {
         Auto {
             on: false,
-            channel: 0,
-            programs: Vec::new(),
             moves: Vec::new(),
             drop: DropCfg::default(),
             colors: [[255, 140, 40], [0, 224, 255], [255, 40, 140]],
@@ -195,13 +176,6 @@ impl Auto {
 
     /// Cut the settings to the limits. A move that names a missing group or fixture is dropped.
     pub fn sanitize(&mut self, show_fixtures: usize, show_groups: usize) {
-        self.channel = self.channel.min(15);
-        self.programs.truncate(MAX_PROGRAMS);
-        for p in &mut self.programs {
-            p.pc = p.pc.min(127);
-            p.spot = p.spot.min(100);
-            clean_to(&mut p.name, MAX_NAME);
-        }
         self.moves.retain(|m| match m.target {
             Target::Room => true,
             Target::Group(g) => usize::from(g) < show_groups,
@@ -239,15 +213,6 @@ mod tests {
         }
     }
 
-    fn prog(i: u8) -> Program {
-        Program {
-            pc: i,
-            name: format!("p{i}"),
-            color: [1, 2, 3],
-            spot: 10,
-        }
-    }
-
     #[test]
     fn old_show_has_default_auto() {
         let s = Show::from_json(
@@ -268,7 +233,6 @@ mod tests {
         );
         assert!(s.fixtures[0].console);
         s.auto.on = true;
-        s.auto.programs = vec![prog(1), prog(2)];
         let mut m = mv(Target::Group(0));
         m.color = Some([9, 8, 7]);
         s.auto.moves = vec![m, mv(Target::Room)];
@@ -279,8 +243,6 @@ mod tests {
     #[test]
     fn auto_sanitize() {
         let mut a = Auto {
-            channel: 20,
-            programs: (0..40).map(prog).collect(),
             moves: vec![
                 mv(Target::Group(9)),
                 mv(Target::Fixture(40)),
@@ -289,17 +251,9 @@ mod tests {
             ],
             ..Auto::default()
         };
-        a.programs[0].pc = 200;
-        a.programs[0].spot = 150;
-        a.programs[0].name = "x".repeat(30);
         a.moves[2].half_beats = 3;
         a.moves[2].size = 180;
         a.sanitize(2, 2);
-        assert_eq!(a.programs.len(), 32);
-        assert_eq!(a.programs[0].pc, 127);
-        assert_eq!(a.programs[0].spot, 100);
-        assert_eq!(a.channel, 15);
-        assert_eq!(a.programs[0].name.chars().count(), 16);
         assert_eq!(a.moves.len(), 2);
         assert_eq!(a.moves[0].half_beats, 4);
         assert_eq!(a.moves[0].size, 100);
@@ -364,5 +318,16 @@ mod tests {
         a.moves[0].phrase = Some(Event::Beat);
         a.sanitize(0, 0);
         assert_eq!(a.moves[0].phrase, None);
+    }
+
+    #[test]
+    fn old_show_with_programs_loads() {
+        let s = Show::from_json(
+            br#"{"fixtures":[],"auto":{"on":true,"channel":3,"programs":[{"pc":1,"name":"a","color":[1,2,3],"spot":5}]}}"#,
+        );
+        assert!(s.auto.on);
+        let j = serde_json::to_string(&s).unwrap();
+        assert!(!j.contains("programs"));
+        assert!(!j.contains("channel"));
     }
 }

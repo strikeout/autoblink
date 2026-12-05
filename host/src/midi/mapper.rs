@@ -1541,13 +1541,7 @@ async fn run_with_midi(
         let scene = scenes.status(&scene_cfg);
         if let Some(p) = pilot.as_mut() {
             let t = now_ms();
-            p.tick(
-                t,
-                autopilot::facts(&state, t),
-                &scene.events,
-                midi.as_ref(),
-                dmx,
-            );
+            p.tick(t, autopilot::facts(&state, t), &scene.events, dmx);
         }
         // The UI counters are optional. Do not wait for the lock.
         if let Some(mut act) = activity.try_lock() {

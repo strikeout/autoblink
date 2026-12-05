@@ -10,7 +10,6 @@ use autoblink_core_dmx::{Action, Auto, EventSet, Night, Pilot, PilotInput, Tier,
 use autoblink_core_midi::scenes::Event;
 
 use crate::dmx::{AutoCtl, AutoStatus, DmxMsg, DmxTx, PIN_NONE};
-use crate::midi::MidiTransport;
 use crate::state::SharedState;
 
 /// The pilot writes the night memory to the disk this often, when it changed.
@@ -78,14 +77,7 @@ impl HostPilot {
     }
 
     /// Runs the pilot for one pass. `events` are the event counters of the scene engine.
-    pub fn tick(
-        &mut self,
-        now_ms: u64,
-        facts: Facts,
-        events: &[u8; 16],
-        midi: &dyn MidiTransport,
-        dmx: Option<&DmxTx>,
-    ) {
+    pub fn tick(&mut self, now_ms: u64, facts: Facts, events: &[u8; 16], dmx: Option<&DmxTx>) {
         let pin = self.ctl.pin.swap(PIN_NONE, Ordering::Relaxed);
         if pin != PIN_NONE {
             let tier = match pin {
@@ -105,11 +97,8 @@ impl HostPilot {
             drop_at_ms: facts.drop_at_ms,
         };
         self.events = *events;
-        let (on, ch) = (self.auto.on, self.auto.channel);
+        let on = self.auto.on;
         let out = |a: Action| {
-            if let Action::Program(prog) = a {
-                let _ = midi.send_message(&super::mapper::program_change(ch, prog));
-            }
             // A full channel drops the action, so that the mapper does not wait.
             if let Some(tx) = dmx {
                 let _ = tx.try_send(DmxMsg::Auto(a));
@@ -119,12 +108,6 @@ impl HostPilot {
         // picks again. Without them, the room shows nothing until the next phrase change.
         if on && !self.was_on {
             let st = self.pilot.status();
-            let program = st
-                .program
-                .and_then(|i| self.auto.programs.get(usize::from(i)));
-            if let Some(p) = program {
-                out(Action::Program(p.pc));
-            }
             out(Action::Moves(st.moves));
             out(Action::Energy {
                 tier: st.tier,

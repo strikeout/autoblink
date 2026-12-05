@@ -428,7 +428,6 @@ pub fn start(
                     drop_at_ms: facts.1,
                 },
                 &scene.events,
-                &mut send,
             );
 
             let mut s = state.midi.lock().unwrap();
@@ -515,7 +514,6 @@ impl Autopilot {
         dmx: &Queue<DmxMsg>,
         mut input: PilotInput,
         events: &[u8; 16],
-        send: &mut impl FnMut(Out),
     ) {
         let now_ms = input.now_ms;
         let pin = state.auto_pin.swap(crate::AUTO_PIN_NONE, Ordering::Relaxed);
@@ -530,11 +528,8 @@ impl Autopilot {
         }
         input.events = EventSet::from_counts(&self.events, events);
         self.events = *events;
-        let (on, ch) = (self.auto.on, self.auto.channel);
-        let mut out = |a: Action| {
-            if let Action::Program(prog) = a {
-                send(Out::Program { ch, prog });
-            }
+        let on = self.auto.on;
+        let out = |a: Action| {
             // A full queue drops the action, so that this thread does not wait.
             let _ = dmx.send_back(DmxMsg::Auto(a), 0);
         };
@@ -543,12 +538,6 @@ impl Autopilot {
         // until the next phrase change.
         if on && !self.was_on {
             let st = self.pilot.status();
-            let program = st
-                .program
-                .and_then(|i| self.auto.programs.get(usize::from(i)));
-            if let Some(p) = program {
-                out(Action::Program(p.pc));
-            }
             out(Action::Moves(st.moves));
             out(Action::Energy {
                 tier: st.tier,

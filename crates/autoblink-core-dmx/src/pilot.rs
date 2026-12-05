@@ -1,13 +1,13 @@
 //! The pilot of the light autopilot.
 //!
 //! The pilot reads the energy of the night and the phrase events. At a phrase change it picks one
-//! console program and one move for each target. Before a drop it starts the build, and on the
+//! move for each target. Before a drop it starts the build, and on the
 //! drop it hits. The pilot has no clock: the caller gives `now_ms`. The path of `tick` allocates
 //! nothing.
 
 use autoblink_core_midi::scenes::Event;
 
-use crate::auto::{Auto, Move, Target, Tier, CALM_BELOW, MAX_MOVES, MAX_PROGRAMS, PEAK_FROM};
+use crate::auto::{Auto, Move, Target, Tier, CALM_BELOW, MAX_MOVES, PEAK_FROM};
 use crate::night::{raw_energy, Night};
 
 /// A pin of a tier ends after this time.
@@ -75,8 +75,6 @@ pub struct PilotInput {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
-    /// The MIDI program number, 0 to 127.
-    Program(u8),
     /// Bit i is set when `auto.moves[i]` runs.
     Moves(u32),
     Energy {
@@ -99,8 +97,6 @@ pub struct PilotStatus {
     pub tier: Tier,
     pub spot: u8,
     pub pinned: Option<Tier>,
-    /// The index into `auto.programs` of the last pick.
-    pub program: Option<u8>,
     pub moves: u32,
     pub drop_in_beats: Option<u16>,
 }
@@ -110,8 +106,6 @@ pub struct Pilot {
     tier: Option<Tier>,
     spot: u8,
     pin: Option<(Tier, u64)>,
-    prog_hist: [u8; 2],
-    prog_plays: [u16; MAX_PROGRAMS],
     /// The history of a target sits at the index of its first move.
     move_hist: [[u8; 2]; MAX_MOVES],
     move_plays: [u16; MAX_MOVES],
@@ -120,7 +114,6 @@ pub struct Pilot {
     build_open: bool,
     build_drop_ms: Option<u64>,
     last_strobe_ms: Option<u64>,
-    last_program: Option<u8>,
     last_moves: u32,
     /// The last phrase bucket. A repick without a phrase event uses it.
     phrase: Option<Event>,
@@ -136,8 +129,6 @@ impl Default for Pilot {
             tier: None,
             spot: 50,
             pin: None,
-            prog_hist: [NONE; 2],
-            prog_plays: [0; MAX_PROGRAMS],
             move_hist: [[NONE; 2]; MAX_MOVES],
             move_plays: [0; MAX_MOVES],
             rng: 0,
@@ -145,7 +136,6 @@ impl Default for Pilot {
             build_open: false,
             build_drop_ms: None,
             last_strobe_ms: None,
-            last_program: None,
             last_moves: 0,
             phrase: None,
             last_now: 0,
@@ -171,15 +161,6 @@ fn follow(cur: Tier, spot: u8) -> Tier {
         cur
     } else {
         Tier::of(spot)
-    }
-}
-
-/// The nearest spot to `spot` inside the tier.
-fn clamp_to_tier(tier: Tier, spot: u8) -> u8 {
-    match tier {
-        Tier::Calm => spot.min(CALM_BELOW - 1),
-        Tier::Groove => spot.clamp(CALM_BELOW, PEAK_FROM - 1),
-        Tier::Peak => spot.max(PEAK_FROM),
     }
 }
 
@@ -223,7 +204,7 @@ fn pick(cands: &[u8], hist: &mut [u8; 2], plays: &mut [u16], rng: &mut u64) -> O
     if n == 0 {
         return None;
     }
-    let mut pool = [0u8; MAX_PROGRAMS];
+    let mut pool = [0u8; MAX_MOVES];
     let mut m = 0;
     for &c in cands {
         let skip = match n {
@@ -237,7 +218,7 @@ fn pick(cands: &[u8], hist: &mut [u8; 2], plays: &mut [u16], rng: &mut u64) -> O
         }
     }
     let least = pool[..m].iter().map(|&c| plays[usize::from(c)]).min()?;
-    let mut ties = [0u8; MAX_PROGRAMS];
+    let mut ties = [0u8; MAX_MOVES];
     let mut t = 0;
     for &c in &pool[..m] {
         if plays[usize::from(c)] == least {
@@ -279,7 +260,6 @@ impl Pilot {
             tier: self.tier.unwrap_or_default(),
             spot: self.spot,
             pinned: self.pin.map(|p| p.0),
-            program: self.last_program,
             moves: self.last_moves,
             drop_in_beats,
         }
@@ -302,8 +282,6 @@ impl Pilot {
 
         let raw = raw_energy(input.bpm, input.track_energy);
         if self.night.sample(raw, input.playing, now) {
-            self.prog_hist = [NONE; 2];
-            self.prog_plays = [0; MAX_PROGRAMS];
             self.move_hist = [[NONE; 2]; MAX_MOVES];
             self.move_plays = [0; MAX_MOVES];
         }
@@ -370,7 +348,7 @@ impl Pilot {
         {
             self.phrase = Some(e);
         }
-        self.pick_all(auto, tier, spot, out);
+        self.pick_all(auto, tier, out);
         if is_drop {
             let cooldown = u64::from(auto.drop.strobe_cooldown_s) * 1000;
             let strobe = self
@@ -421,34 +399,8 @@ impl Pilot {
         }
     }
 
-    /// Picks the program and the moves of a tier and sends them.
-    fn pick_all(&mut self, auto: &Auto, tier: Tier, spot: u8, out: &mut impl FnMut(Action)) {
-        let progs = &auto.programs[..auto.programs.len().min(MAX_PROGRAMS)];
-        let mut cands = [0u8; MAX_PROGRAMS];
-        let mut n = 0;
-        for (i, p) in progs.iter().enumerate() {
-            if tier.contains(p.spot) {
-                cands[n] = i as u8;
-                n += 1;
-            }
-        }
-        if n == 0 && !progs.is_empty() {
-            let target = clamp_to_tier(tier, spot);
-            let best = progs.iter().map(|p| p.spot.abs_diff(target)).min();
-            for (i, p) in progs.iter().enumerate() {
-                if Some(p.spot.abs_diff(target)) == best {
-                    cands[n] = i as u8;
-                    n += 1;
-                }
-            }
-        }
-        let mut hist = self.prog_hist;
-        if let Some(i) = pick(&cands[..n], &mut hist, &mut self.prog_plays, &mut self.rng) {
-            self.prog_hist = hist;
-            self.last_program = Some(i);
-            out(Action::Program(progs[usize::from(i)].pc));
-        }
-
+    /// Picks the moves of a tier and sends them.
+    fn pick_all(&mut self, auto: &Auto, tier: Tier, out: &mut impl FnMut(Action)) {
         let moves = &auto.moves[..auto.moves.len().min(MAX_MOVES)];
         let mut mask = 0u32;
         for i in 0..moves.len() {
@@ -476,16 +428,7 @@ impl Pilot {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::auto::{Move, MoveShape, Param, Program, Spread};
-
-    fn prog(pc: u8, spot: u8) -> Program {
-        Program {
-            pc,
-            name: format!("p{pc}"),
-            color: [1, 2, 3],
-            spot,
-        }
-    }
+    use crate::auto::{MoveShape, Param, Spread};
 
     fn mv(target: Target, spot: u8) -> Move {
         Move {
@@ -523,52 +466,38 @@ mod tests {
         v
     }
 
-    fn programs_of(v: &[Action]) -> Vec<u8> {
+    /// The indices of the moves that a tick picked.
+    fn picked(v: &[Action]) -> Vec<u8> {
         v.iter()
             .filter_map(|a| match a {
-                Action::Program(p) => Some(*p),
+                Action::Moves(m) => Some(*m),
                 _ => None,
             })
+            .flat_map(|m| (0..32u8).filter(move |i| (m >> i) & 1 == 1))
             .collect()
     }
 
+    /// Room moves at the spots of the three tiers: 0 to 2 Calm, 3 to 5 Groove, 6 to 8 Peak.
     fn tiered() -> Auto {
-        Auto {
-            programs: vec![
-                prog(1, 10),
-                prog(2, 15),
-                prog(3, 20),
-                prog(11, 50),
-                prog(12, 55),
-                prog(13, 60),
-                prog(21, 85),
-                prog(22, 90),
-                prog(23, 95),
-            ],
-            ..Auto::default()
-        }
+        only(&[10, 15, 20, 50, 55, 60, 85, 90, 95])
     }
 
+    /// One Room move for each spot.
     fn only(spots: &[u8]) -> Auto {
         Auto {
-            programs: spots
-                .iter()
-                .enumerate()
-                .map(|(i, &s)| prog(i as u8, s))
-                .collect(),
+            moves: spots.iter().map(|&s| mv(Target::Room, s)).collect(),
             ..Auto::default()
         }
     }
 
     #[test]
-    fn picks_program_of_tier_on_phrase_change() {
+    fn picks_move_of_tier_on_phrase_change() {
         let a = tiered();
         let mut p = Pilot::default();
         let v = run(&mut p, &a, &input(1000, &[Event::Intro]));
-        let pc = programs_of(&v);
+        let pc = picked(&v);
         assert_eq!(pc.len(), 1);
-        assert!([1, 2, 3].contains(&pc[0]), "{pc:?}");
-        assert!(v.contains(&Action::Moves(0)));
+        assert!([0, 1, 2].contains(&pc[0]), "{pc:?}");
         assert_eq!(p.status().tier, Tier::Calm);
     }
 
@@ -579,7 +508,7 @@ mod tests {
         let mut picks = Vec::new();
         for k in 0..40 {
             let v = run(&mut p, &a, &input(1000 + k * 10, &[Event::Groove]));
-            picks.extend(programs_of(&v));
+            picks.extend(picked(&v));
         }
         assert_eq!(picks.len(), 40);
         for i in 2..picks.len() {
@@ -595,21 +524,21 @@ mod tests {
         for k in 0..30 {
             run(&mut p, &a, &input(1000 + k * 10, &[Event::Groove]));
         }
-        assert_eq!(&p.prog_plays[..3], &[10, 10, 10]);
+        assert_eq!(&p.move_plays[..3], &[10, 10, 10]);
     }
 
     #[test]
     fn pick_small_lists() {
         let mut p = Pilot::default();
         let v = run(&mut p, &Auto::default(), &input(1000, &[Event::Groove]));
-        assert!(programs_of(&v).is_empty());
+        assert!(picked(&v).is_empty());
         assert!(v.contains(&Action::Moves(0)));
 
         let a = only(&[10]);
         let mut p = Pilot::default();
         for k in 0..4 {
             let v = run(&mut p, &a, &input(1000 + k * 10, &[Event::Groove]));
-            assert_eq!(programs_of(&v), vec![0]);
+            assert_eq!(picked(&v), vec![0]);
         }
 
         let a = only(&[10, 12]);
@@ -617,20 +546,11 @@ mod tests {
         let mut picks = Vec::new();
         for k in 0..6 {
             let v = run(&mut p, &a, &input(1000 + k * 10, &[Event::Groove]));
-            picks.extend(programs_of(&v));
+            picks.extend(picked(&v));
         }
         for w in picks.windows(2) {
             assert_ne!(w[0], w[1]);
         }
-    }
-
-    #[test]
-    fn nearest_program_when_tier_empty() {
-        let a = only(&[10, 20, 30]);
-        let mut p = Pilot::default();
-        p.pin(Some(Tier::Peak), 0);
-        let v = run(&mut p, &a, &input(1000, &[Event::Groove]));
-        assert_eq!(programs_of(&v), vec![2]);
     }
 
     #[test]
@@ -662,15 +582,16 @@ mod tests {
 
     #[test]
     fn repicks_without_phrase_events() {
-        let a = only(&[10, 12]);
+        // At 120 BPM, the spot of a new night is in Groove.
+        let a = only(&[50, 55]);
         let mut p = Pilot::default();
         let mut i = input(1000, &[]);
         i.bpm = 120.0;
-        assert!(programs_of(&run(&mut p, &a, &i)).is_empty());
+        assert!(picked(&run(&mut p, &a, &i)).is_empty());
         i.now_ms = 1000 + 31_990;
-        assert!(programs_of(&run(&mut p, &a, &i)).is_empty());
+        assert!(picked(&run(&mut p, &a, &i)).is_empty());
         i.now_ms = 1000 + 32_000;
-        assert_eq!(programs_of(&run(&mut p, &a, &i)).len(), 1);
+        assert_eq!(picked(&run(&mut p, &a, &i)).len(), 1);
     }
 
     #[test]
@@ -695,10 +616,10 @@ mod tests {
         p.pin(Some(Tier::Peak), 0);
         assert_eq!(p.status().pinned, Some(Tier::Peak));
         let v = run(&mut p, &a, &input(10, &[Event::Groove]));
-        assert!([21, 22, 23].contains(&programs_of(&v)[0]));
+        assert!([6, 7, 8].contains(&picked(&v)[0]));
         assert_eq!(p.status().tier, Tier::Peak);
         let v = run(&mut p, &a, &input(PIN_MS + 1, &[Event::Groove]));
-        assert!([1, 2, 3].contains(&programs_of(&v)[0]));
+        assert!([0, 1, 2].contains(&picked(&v)[0]));
         assert_eq!(p.status().pinned, None);
         p.pin(Some(Tier::Peak), PIN_MS + 1);
         p.pin(None, PIN_MS + 2);
@@ -762,7 +683,7 @@ mod tests {
         run(&mut p, &a, &input(1000, &[]));
         for e in [Event::PhraseChange, Event::Fill] {
             let v = run(&mut p, &a, &input(1010, &[e]));
-            assert!(programs_of(&v).is_empty(), "{e:?}");
+            assert!(picked(&v).is_empty(), "{e:?}");
         }
     }
 
@@ -809,7 +730,7 @@ mod tests {
         assert!(builds(&v).is_empty());
         let v = run(&mut p, &a, &input(1010, &[Event::Drop]));
         assert_eq!(hit(&v), None);
-        assert!([1, 2, 3].contains(&programs_of(&v)[0]));
+        assert!([0, 1, 2].contains(&picked(&v)[0]));
     }
 
     #[test]

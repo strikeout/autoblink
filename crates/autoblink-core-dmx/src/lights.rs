@@ -170,7 +170,6 @@ impl Lights {
     /// false, the engine uses only the tier and the energy, for a trial of `try_move`.
     pub fn auto(&mut self, action: Action, now_ms: u64) {
         match action {
-            Action::Program(_) => {}
             Action::Moves(mask) => self.look.moves = mask,
             Action::Energy { tier, spot } => {
                 self.look.tier = tier;
