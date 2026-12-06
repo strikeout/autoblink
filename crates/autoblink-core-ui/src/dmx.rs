@@ -1,4 +1,5 @@
-//! The DMX modes and the merge of the DMX input with the effects of the box.
+//! The DMX modes and the frame reader of DMX IN. `autoblink_core_dmx::Merge` merges the desks
+//! with the box.
 
 use serde::{Deserialize, Serialize};
 
@@ -8,12 +9,12 @@ use serde::{Deserialize, Serialize};
 pub enum DmxMode {
     /// The box sends no frames.
     Off,
-    /// The box sends its effects and ignores DMX IN.
+    /// The box sends its effects and ignores the desks.
     BoxOnly,
-    /// For each channel, the box sends the higher value of DMX IN and its effects (HTP).
+    /// The box merges the desks (DMX IN, Art-Net and sACN) with its effects.
     #[default]
     Merge,
-    /// The box sends DMX IN without its effects.
+    /// The box merges the desks and sends them without its effects.
     Pass,
 }
 
@@ -77,85 +78,9 @@ pub fn frame_channels(rx: &[u8], breaks: usize) -> Option<&[u8]> {
     }
 }
 
-/// Writes the output channels for `mode` into `out`. Returns `false` when the box must send no
-/// frame.
-///
-/// Without a DMX IN signal, Merge and Pass send the effects. Then a box without a console works
-/// as before.
-pub fn merge(
-    mode: DmxMode,
-    signal: bool,
-    input: &[u8; 512],
-    effect: &[u8; 512],
-    out: &mut [u8; 512],
-) -> bool {
-    match mode {
-        DmxMode::Off => return false,
-        DmxMode::Merge if signal => {
-            for ((o, i), e) in out.iter_mut().zip(input).zip(effect) {
-                *o = (*i).max(*e);
-            }
-        }
-        DmxMode::Pass if signal => out.copy_from_slice(input),
-        _ => out.copy_from_slice(effect),
-    }
-    true
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn frames() -> ([u8; 512], [u8; 512]) {
-        let mut input = [0u8; 512];
-        let mut effect = [0u8; 512];
-        input[0] = 100;
-        input[4] = 200;
-        effect[0] = 255;
-        effect[4] = 50;
-        (input, effect)
-    }
-
-    #[test]
-    fn merge_takes_the_higher_value_of_each_channel() {
-        let (input, effect) = frames();
-        let mut out = [9u8; 512];
-        assert!(merge(DmxMode::Merge, true, &input, &effect, &mut out));
-        assert_eq!((out[0], out[4], out[1]), (255, 200, 0));
-    }
-
-    #[test]
-    fn pass_sends_the_input() {
-        let (input, effect) = frames();
-        let mut out = [0u8; 512];
-        assert!(merge(DmxMode::Pass, true, &input, &effect, &mut out));
-        assert_eq!(out, input);
-    }
-
-    #[test]
-    fn box_only_ignores_the_input() {
-        let (input, effect) = frames();
-        let mut out = [0u8; 512];
-        assert!(merge(DmxMode::BoxOnly, true, &input, &effect, &mut out));
-        assert_eq!(out, effect);
-    }
-
-    #[test]
-    fn without_a_signal_merge_and_pass_send_the_effects() {
-        let (input, effect) = frames();
-        for mode in [DmxMode::Merge, DmxMode::Pass] {
-            let mut out = [0u8; 512];
-            assert!(merge(mode, false, &input, &effect, &mut out));
-            assert_eq!(out, effect);
-        }
-    }
-
-    #[test]
-    fn off_sends_nothing() {
-        let (input, effect) = frames();
-        let mut out = [0u8; 512];
-        assert!(!merge(DmxMode::Off, true, &input, &effect, &mut out));
-    }
 
     #[test]
     fn a_frame_loses_its_break_bytes() {

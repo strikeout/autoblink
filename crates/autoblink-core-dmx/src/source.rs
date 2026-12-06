@@ -1,12 +1,13 @@
-//! The outside source of the DMX output: DMX IN, Art-Net or sACN.
+//! One desk input of the DMX output. The box has two: DMX IN, and the network (Art-Net or sACN).
 //!
 //! The `dmx` thread gives each received frame to `Source::accept`. The source follows one sender
 //! at a time. A frame of another sender does not change the output, so two senders cannot fight.
-//! `Source::frame` gives the frame for the output.
+//! `Source::frame` gives the frame for the output, and `crate::Merge` merges the desks.
 //!
 //! When the sender stops, the source holds the last frame for the loss time. Then it holds the
 //! frame for ever, or it fades the light out to all 0. The output thus never jumps back to the
-//! box engine after a network fault.
+//! box engine after a network fault. A desk that is lost leaves the merge while another desk
+//! sends (`in_merge`).
 
 use serde::Serialize;
 
@@ -26,10 +27,6 @@ pub const LIVE_MS: u64 = 2_500;
 /// The fade from the last frame to all 0, after the loss time.
 // ponytail: the fade time is fixed. Add a setting when a rig needs a slower fade.
 pub const FADE_MS: u64 = 2_000;
-
-/// DMX IN has a priority above each sACN priority (0 to 200). Thus a console on DMX IN always
-/// wins over the network.
-pub const DMX_IN_PRIORITY: u8 = 201;
 
 /// The priority of an Art-Net sender. It is the default priority of sACN.
 pub const ARTNET_PRIORITY: u8 = 100;
@@ -98,7 +95,7 @@ pub struct Stats {
     pub max_gap_ms: u64,
 }
 
-/// The outside source. See the module documentation.
+/// The source holds the frame of one desk. See the module documentation.
 pub struct Source {
     frame: Universe,
     len: usize,
@@ -177,7 +174,7 @@ impl Source {
         }
     }
 
-    /// Forgets the frame and the sender. The output then has no outside source, as before the
+    /// Forgets the frame and the sender. The desk then has no frame, as before the
     /// first frame.
     pub fn clear(&mut self) {
         let stats = self.stats;
@@ -230,6 +227,13 @@ impl Source {
         })
     }
 
+    /// True when the sender is silent for the loss time, or it ended its stream. False before
+    /// the first frame.
+    fn lost(&self, loss: Loss, now_ms: u64) -> bool {
+        self.at
+            .is_some_and(|t| self.ended.is_some() || now_ms.saturating_sub(t) >= loss.after_ms)
+    }
+
     /// The start of the fade, or `None` when the source holds for ever.
     fn fade_start(&self, loss: Loss) -> Option<u64> {
         if !loss.black {
@@ -270,6 +274,16 @@ impl Source {
     pub fn take_stats(&mut self) -> Stats {
         std::mem::take(&mut self.stats)
     }
+}
+
+/// The desks of the merge at `now_ms`. A desk joins with its first frame. A lost desk leaves the
+/// merge while another desk is not lost. When all desks are lost, only the desk with the newest
+/// frame stays, so an old look does not come back.
+pub fn in_merge<const N: usize>(desks: [&Source; N], loss: Loss, now_ms: u64) -> [bool; N] {
+    let lost = desks.map(|d| d.lost(loss, now_ms));
+    let any_on = (0..N).any(|k| desks[k].at.is_some() && !lost[k]);
+    let newest = desks.iter().filter_map(|d| d.at).max();
+    std::array::from_fn(|k| desks[k].at.is_some() && (!lost[k] || !any_on && desks[k].at == newest))
 }
 
 /// Scales the light of `out` to `level` (255 is full). The light channels of the lights of
@@ -436,13 +450,13 @@ mod tests {
     fn a_higher_priority_takes_over_at_once() {
         let mut s = Source::default();
         s.accept(ART, None, &[200], 0);
-        let dmx_in = Sender {
-            proto: Proto::DmxIn,
-            addr: [0; 4],
-            priority: DMX_IN_PRIORITY,
-            cid: [0; 16],
+        let high = Sender {
+            proto: Proto::Sacn,
+            addr: [192, 168, 1, 8],
+            priority: 200,
+            cid: [2; 16],
         };
-        assert!(s.accept(dmx_in, None, &[5], 10));
+        assert!(s.accept(high, Some(1), &[5], 10));
         assert!(!s.accept(ART, None, &[200], 20));
         let low = Sender {
             proto: Proto::Sacn,
@@ -533,5 +547,25 @@ mod tests {
         s.accept(ART, None, &[1], 400);
         s.accept(ART, None, &[1], 420);
         assert_eq!(s.take_stats().max_gap_ms, 375);
+    }
+
+    #[test]
+    fn a_lost_desk_leaves_the_merge_while_another_desk_sends() {
+        let (mut a, mut b) = (Source::default(), Source::default());
+        assert_eq!(in_merge([&a, &b], HOLD, 0), [false, false]);
+        a.accept(ART, None, &[1], 0);
+        b.accept(OTHER, None, &[2], 5_000);
+        // Both desks are in the merge within the loss time.
+        assert_eq!(in_merge([&a, &b], HOLD, 9_999), [true, true]);
+        // Desk a is silent for the loss time. It leaves, because desk b still sends.
+        assert_eq!(in_merge([&a, &b], HOLD, 10_000), [false, true]);
+        // When both desks are lost, only the newest stays. The old look does not come back.
+        assert_eq!(in_merge([&a, &b], HOLD, 20_000), [false, true]);
+        // A lost desk stays in the merge when it is the only desk.
+        assert_eq!(in_merge([&a], HOLD, 60_000), [true]);
+        // An ended stream is lost at once.
+        b.end(OTHER, 6_000);
+        a.accept(ART, None, &[1], 6_000);
+        assert_eq!(in_merge([&a, &b], HOLD, 6_001), [true, false]);
     }
 }

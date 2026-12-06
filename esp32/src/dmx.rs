@@ -10,23 +10,22 @@
 //! Beat Channel" goes to full on each master beat and fades out in `FLASH_MS`.
 //!
 //! The input receives the frames of a console. One frame is a break, the start code and up to 512
-//! channels. The thread puts the channels of each good frame into the input buffer. Without a
-//! DMX IN signal, the last Art-Net frame is the outside source (`artnet.rs`). The setting "DMX
-//! Mode" sets how the output uses the outside source and the box. In the mode Merge, a show with
-//! lights uses the rules of `autoblink_core_dmx::Merge`: the source Dimmer scales the box Dimmer,
-//! and the other channels use HTP or LTP. A show without lights uses HTP for each channel
-//! (`autoblink_core_ui::merge`).
+//! channels. The thread puts the channels of each good frame into the DMX IN desk. The network
+//! desk takes Art-Net and sACN (`artnet.rs`, `sacn.rs`). The setting "DMX Mode" sets how the
+//! output uses the desks and the box. Merge and Pass merge the two desks with the rules of
+//! `autoblink_core_dmx::Merge`. In Merge, the highest desk Dimmer scales the box Dimmer, and the
+//! other channels use HTP or LTP. Then the room level of the box applies to the result.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use autoblink_core_dmx::{
-    apply_room, dim, Action, BeatClock, Changes, Lights, Live, Loss, Merge, PilotStatus, Proto,
-    Sender, Show, Source, SourceState, Tier, Universe, DMX_IN_PRIORITY, UNIVERSE,
+    apply_room, dim, in_merge, Action, BeatClock, Changes, DeskFrame, Lights, Live, Loss, Merge,
+    PilotStatus, Proto, Sender, Show, Source, SourceState, Tier, Universe, DESKS, UNIVERSE,
 };
 use autoblink_core_midi::scenes::Event;
-use autoblink_core_ui::{frame_channels, merge, BoxConfig, DmxMode};
+use autoblink_core_ui::{frame_channels, BoxConfig, DmxMode};
 use esp_idf_svc::hal::cpu::Core;
 use esp_idf_svc::hal::delay::TickType;
 use esp_idf_svc::hal::gpio::{Gpio36, Gpio4};
@@ -126,16 +125,73 @@ const MBB_US: u32 = 8;
 /// data event cannot shift the channels for a long time.
 const RESYNC_AFTER: u32 = 8;
 
-/// The DMX IN sender for `Source`. It wins over each network sender.
+/// The DMX IN sender for `Source`. DMX IN has its own desk, so its priority has no effect.
 const DMX_IN: Sender = Sender {
     proto: Proto::DmxIn,
     addr: [0; 4],
-    priority: DMX_IN_PRIORITY,
+    priority: 0,
     cid: [0; 16],
 };
 
-/// The outside source before the first frame of DMX IN, Art-Net or sACN.
-static NO_SOURCE: Universe = [0; UNIVERSE];
+/// The index of each desk in `Merge`.
+const DESK_IN: usize = 0;
+const DESK_NET: usize = 1;
+
+/// One desk of the merge: DMX IN, or the network (Art-Net and sACN).
+struct Desk {
+    /// The name in the log.
+    name: &'static str,
+    src: Source,
+    /// The output frame of the source.
+    out: Universe,
+    /// The last output frame, for the change log.
+    prev_out: Universe,
+    /// The state of the source in this frame, or `None` before its first frame.
+    state: Option<SourceState>,
+    /// The state of the last frame, for the log.
+    prev_state: Option<SourceState>,
+    prev_sender: Option<Sender>,
+    /// The last time that the source was live.
+    live_at: u64,
+    /// The changes from live to held since the last report.
+    holds: u32,
+}
+
+impl Desk {
+    fn new(name: &'static str) -> Box<Self> {
+        Box::new(Self {
+            name,
+            src: Source::default(),
+            out: [0; UNIVERSE],
+            prev_out: [0; UNIVERSE],
+            state: None,
+            prev_state: None,
+            prev_sender: None,
+            live_at: 0,
+            holds: 0,
+        })
+    }
+
+    /// Writes the output frame of the source at `now_ms`. Returns true when the desk claims its
+    /// channels again: it is back after the loss time, or a new sender took over.
+    fn frame(&mut self, show: &Show, loss: Loss, now_ms: u64) -> bool {
+        self.state = self.src.frame(show, loss, now_ms, &mut self.out);
+        let mut back = false;
+        if self.state == Some(SourceState::Live) {
+            back = self.prev_state != Some(SourceState::Live)
+                && now_ms.saturating_sub(self.live_at) >= loss.after_ms
+                || self.src.sender() != self.prev_sender;
+            self.live_at = now_ms;
+        }
+        self.prev_sender = self.src.sender();
+        back
+    }
+
+    /// The input of the desk for `Merge::apply`, or `None` when it is not in the merge.
+    fn input(&self, on: bool) -> DeskFrame<'_> {
+        on.then(|| (&self.out, self.src.slots().unwrap_or(0)))
+    }
+}
 
 /// The number of messages that the queue to the `dmx` thread holds. A full queue drops a message.
 const QUEUE_LEN: usize = 32;
@@ -229,13 +285,18 @@ pub struct DmxStatus {
     pub strobe_hold: bool,
     /// `true` while the page holds the whole room dark.
     pub blackout: bool,
-    /// `true` while a network sender (Art-Net or sACN) is live: its last frame is less than 1 s
-    /// old.
+    /// `true` while a network sender (Art-Net or sACN) is live: its last frame is less than
+    /// 2.5 s old.
     pub artnet: bool,
-    /// The protocol of the outside source, or `None` before its first frame.
+    /// The protocol of the network desk (Art-Net or sACN), or `None` before its first frame.
     pub source: Option<Proto>,
-    /// The state of the outside source: live, held, fading or black.
+    /// The state of the network desk: live, held, fading or black.
     pub hold: Option<SourceState>,
+    /// The state of the DMX IN desk, or `None` before its first frame.
+    pub in_hold: Option<SourceState>,
+    /// True for each desk (DMX IN, network) in the merge. A lost desk leaves the merge while the
+    /// other desk sends.
+    pub merged: [bool; DESKS],
     /// The key of the setting "DMX Mode", for example "merge".
     pub mode: &'static str,
     /// The good DMX IN frames in the last second.
@@ -245,8 +306,8 @@ pub struct DmxStatus {
     /// The channel (1 to 512) and the value of the last change in the output. When one frame
     /// changes more than one channel, this is the lowest channel. `None` before the first change.
     pub last_change: Option<(u16, u8)>,
-    /// The last changed channels of the outside source (DMX IN, else live Art-Net), newest first,
-    /// as (channel, value, age in ms). Each stays for 3 s, like `ccs_recent`.
+    /// The last changed channels of the two desks, newest first, as (channel, value, age in ms).
+    /// Each stays for 3 s, like `ccs_recent`.
     pub in_recent: Vec<(u16, u8, u32)>,
     /// The last changed channels of the output, in the same form as `in_recent`.
     pub out_recent: Vec<(u16, u8, u32)>,
@@ -315,19 +376,17 @@ fn run(
         log::error!("DMX: the UART has no event queue");
         return;
     };
-    // The buffers and the merge state (about 5 KB) are on the heap, not on the stack of the
+    // The buffers, the desks and the merge state (about 9 KB) are on the heap, not on the stack of the
     // thread. The receive buffer has space for a frame, two break bytes and one byte that shows a
     // frame that is too long.
     let mut out: Box<[u8; FRAME_LEN]> = Box::new([0; FRAME_LEN]);
-    // The channels of the last sent frame and of the last outside frame, for the change logs of
-    // the page and the display.
+    // The channels of the last sent frame, for the change logs of the page and the display.
     let mut prev: Box<Universe> = Box::new([0; UNIVERSE]);
-    let mut prev_in: Box<Universe> = Box::new([0; UNIVERSE]);
     let mut out_log = Changes::default();
     let mut in_log = Changes::default();
-    // The outside source, its output frame and the sent slots for the change log.
-    let mut src = Box::<Source>::default();
-    let mut src_out: Box<Universe> = Box::new([0; UNIVERSE]);
+    // The two desks and the sent slots for the change log.
+    let mut din = Desk::new("DMX IN");
+    let mut net = Desk::new("Network DMX");
     let mut shown: Box<Universe> = Box::new([0; UNIVERSE]);
     let mut art_buf: Box<[u8; crate::artnet::PACKET_LEN]> =
         Box::new([0; crate::artnet::PACKET_LEN]);
@@ -338,16 +397,11 @@ fn run(
     let mut sacn_universe = 1u16;
     // The frames of other universes since the last report.
     let mut other = 0u32;
-    // The changes from live to held since the last report.
-    let mut holds = 0u32;
-    let mut prev_state: Option<SourceState> = None;
     let mut next_stats_log = Instant::now() + Duration::from_secs(60);
     let mut next_groups = Instant::now();
     let mut burst = 0u8;
-    // The mode and the sender of the last frame, and the last time that the source was live.
+    // The mode of the last frame.
     let mut prev_mode: Option<DmxMode> = None;
-    let mut prev_sender: Option<Sender> = None;
-    let mut live_at = 0u64;
     let mut rx: Box<[u8; FRAME_LEN + 3]> = Box::new([0; FRAME_LEN + 3]);
     let mut lts = Box::<Merge>::default();
     let mut lights = Lights::default();
@@ -447,7 +501,7 @@ fn run(
                             // While DMX IN is off, a frame is noise on the open pin.
                             Some(_) if !dmx_in => {}
                             Some(channels) => {
-                                src.accept(DMX_IN, None, channels, state.now_ms());
+                                din.src.accept(DMX_IN, None, channels, state.now_ms());
                                 last_good = Some(Instant::now());
                                 frames = frames.saturating_add(1);
                                 bad_in_row = 0;
@@ -487,10 +541,10 @@ fn run(
         // no sACN.
         let now_ms = state.now_ms();
         if let Some(sock) = state.artnet.get() {
-            other += crate::artnet::drain(sock, state, &mut art_buf, &mut src, &node, now_ms);
+            other += crate::artnet::drain(sock, state, &mut art_buf, &mut net.src, &node, now_ms);
         }
         if let Some(sock) = state.sacn.get() {
-            other += crate::sacn::drain(sock, &mut sacn_buf, &mut src, sacn_universe, now_ms);
+            other += crate::sacn::drain(sock, &mut sacn_buf, &mut net.src, sacn_universe, now_ms);
             if Instant::now() >= next_groups {
                 next_groups = Instant::now() + Duration::from_secs(1);
                 let ifaces = *state.artnet_ifaces.lock().unwrap();
@@ -591,11 +645,14 @@ fn run(
             )
         };
         sacn_universe = frame_cfg.sacn_universe;
-        // A change of the mode, or "DMX IN" off while DMX IN is the source, forgets the held
-        // frame. Thus a frame of noise on IO36 or an old desk look does not stay for ever.
-        let dmx_in_off = !dmx_in && src.sender().is_some_and(|s| s.proto == Proto::DmxIn);
-        if dmx_in_off || prev_mode.is_some_and(|m| m != mode) {
-            src.clear();
+        // A change of the mode forgets the held frames of the desks. "DMX IN" off forgets the
+        // frame of DMX IN. Thus a frame of noise on IO36 or an old desk look does not stay for ever.
+        let new_mode = prev_mode.is_some_and(|m| m != mode);
+        if new_mode || !dmx_in && din.src.sender().is_some() {
+            din.src.clear();
+        }
+        if new_mode {
+            net.src.clear();
         }
         prev_mode = Some(mode);
         let loss = Loss {
@@ -603,9 +660,9 @@ fn run(
             after_ms: u64::from(frame_cfg.loss_s) * 1000,
         };
         // The channels of this frame. The setting "DMX Channels" gives them from the show and the
-        // outside source.
+        // desks.
         let slots;
-        let src_state;
+        let merged;
         let send = {
             let show = show.lock().unwrap();
             while let Some((msg, _)) = msgs.recv_front(0) {
@@ -636,13 +693,28 @@ fn run(
             let mut effect = [0u8; UNIVERSE];
             lights.frame(&show, beat.as_ref(), &live, now_ms, &mut effect);
             let lit = !show.fixtures.is_empty();
-            src_state = src.frame(&show, loss, now_ms, &mut src_out);
-            // Only Merge and Pass send the outside frame. After the fade out, its length does
-            // not count.
-            let src_slots = (matches!(mode, DmxMode::Merge | DmxMode::Pass)
-                && src_state.is_some_and(|s| s != SourceState::Black))
-            .then(|| src.slots())
-            .flatten();
+            // A desk claims its non-zero channels again after the loss time or at a new sender.
+            for (k, d) in [(DESK_IN, &mut din), (DESK_NET, &mut net)] {
+                if d.frame(&show, loss, now_ms) {
+                    lts.rearm(k);
+                }
+                match d.state {
+                    Some(_) => in_log.frame(&mut d.prev_out, &d.out, now_ms),
+                    // Without a frame, the next frame shows each of its channels that is not 0.
+                    None => d.prev_out.fill(0),
+                }
+            }
+            merged = in_merge([&din.src, &net.src], loss, now_ms);
+            let desks = [din.input(merged[DESK_IN]), net.input(merged[DESK_NET])];
+            let any = desks.iter().any(Option::is_some);
+            // Only Merge and Pass send the desks. After the fade out, the length of a desk frame
+            // does not count.
+            let src_slots = [(&din, merged[DESK_IN]), (&net, merged[DESK_NET])]
+                .into_iter()
+                .filter(|(d, on)| *on && d.state.is_some_and(|s| s != SourceState::Black))
+                .filter_map(|(d, _)| d.src.slots())
+                .max()
+                .filter(|_| matches!(mode, DmxMode::Merge | DmxMode::Pass));
             slots = frame_cfg.frame_channels(show.last_channel(), src_slots);
             if !lit {
                 // A show without lights keeps the beat flash of the older firmware.
@@ -651,47 +723,32 @@ fn run(
                 });
                 effect[beat_channel - 1] = level as u8;
             }
-            // The source follows DMX IN while it has a signal, else one network sender. After the
-            // sender stops, it holds or fades the last frame (settings "Signal Loss").
-            let outside: Option<&Universe> = src_state.map(|_| &*src_out);
-            // Without a source, the next source shows each of its channels that is not 0.
-            match outside {
-                Some(o) => in_log.frame(&mut prev_in, o, now_ms),
-                None => prev_in.fill(0),
-            }
-            // A source that comes back after the loss time, or a new sender, claims each of its
-            // channels that is not 0 again.
-            if src_state == Some(SourceState::Live) {
-                let back = prev_state != Some(SourceState::Live)
-                    && now_ms.saturating_sub(live_at) >= loss.after_ms;
-                if back || src.sender() != prev_sender {
-                    lts.rearm();
+            // Each desk holds or fades its last frame after its sender stops (settings "Signal
+            // Loss"). Without a desk, Merge and Pass send the box.
+            let send = match mode {
+                DmxMode::Off => false,
+                DmxMode::BoxOnly => {
+                    channels.copy_from_slice(&effect);
+                    true
                 }
-                live_at = now_ms;
-            }
-            prev_sender = src.sender();
-            let send = if mode == DmxMode::Merge && lit {
-                lts.apply(&show, outside, src.slots().unwrap_or(0), &mut effect);
-                channels.copy_from_slice(&effect);
-                true
-            } else {
-                merge(
-                    mode,
-                    outside.is_some(),
-                    outside.unwrap_or(&NO_SOURCE),
-                    &effect,
-                    channels,
-                )
+                DmxMode::Merge | DmxMode::Pass => {
+                    if mode == DmxMode::Pass && any {
+                        effect.fill(0);
+                    }
+                    lts.apply(&show, desks, mode == DmxMode::Merge, &mut effect);
+                    channels.copy_from_slice(&effect);
+                    true
+                }
             };
-            if mode == DmxMode::Pass && outside.is_some() {
-                // Pass sends the outside source without the effects of the box. Only the
+            if mode == DmxMode::Pass && any {
+                // Pass sends the desks without the effects of the box. Only the
                 // blackout of the page acts on it.
                 if live.blackout {
                     dim(&show, 0, channels);
                 }
             } else {
                 // The room level comes after the merge. Thus the dip and the blackout also apply
-                // to the light of the outside source.
+                // to the light of the desks.
                 // A trial move of the page acts also while the autopilot is off.
                 let (console, all) = lights.room(&show, beat.as_ref(), &live, now_ms);
                 apply_room(&show, console, all, channels);
@@ -710,31 +767,34 @@ fn run(
             shown[len - 1..].fill(0);
             out_log.frame(&mut prev, &shown, now_ms);
         }
-        let net_live = src_state == Some(SourceState::Live)
-            && src.sender().is_some_and(|s| s.proto != Proto::DmxIn);
-        log_source(&src, src_state, &mut prev_state, &mut holds);
+        let net_live = net.state == Some(SourceState::Live);
+        log_source(&mut din);
+        log_source(&mut net);
         if Instant::now() >= next_stats_log {
             next_stats_log = Instant::now() + Duration::from_secs(60);
-            let st = src.take_stats();
-            if st.frames > 0 || st.ignored > 0 || other > 0 {
-                log::info!(
-                    "DMX source in 60 s: {} frames, {} late, {} of other senders, {} switches, {} of other universes, {holds} holds, gap up to {} ms",
-                    st.frames,
-                    st.late,
-                    st.ignored,
-                    st.switches,
-                    other,
-                    st.max_gap_ms
-                );
+            for (d, other) in [(&mut din, 0), (&mut net, std::mem::take(&mut other))] {
+                let st = d.src.take_stats();
+                if st.frames > 0 || st.ignored > 0 || other > 0 {
+                    log::info!(
+                        "{} in 60 s: {} frames, {} late, {} of other senders, {} switches, {} of other universes, {} holds, gap up to {} ms",
+                        d.name,
+                        st.frames,
+                        st.late,
+                        st.ignored,
+                        st.switches,
+                        other,
+                        d.holds,
+                        st.max_gap_ms
+                    );
+                }
+                d.holds = 0;
             }
-            other = 0;
-            holds = 0;
         }
         let now_node = crate::artnet::Node {
             port_address: frame_cfg.artnet_universe,
             sending: mode != DmxMode::Off,
-            sacn: src_state.is_some() && src.sender().is_some_and(|s| s.proto == Proto::Sacn),
-            merging: mode == DmxMode::Merge && src_state.is_some(),
+            sacn: net.state.is_some() && net.src.sender().is_some_and(|s| s.proto == Proto::Sacn),
+            merging: mode == DmxMode::Merge && merged.iter().any(|m| *m),
             continuous: frame_cfg.dmx_refresh_always,
             failsafe_zero: frame_cfg.loss_black,
         };
@@ -755,8 +815,10 @@ fn run(
             s.strobe_hold = live.strobe_hold;
             s.blackout = live.blackout;
             s.artnet = net_live;
-            s.source = src_state.and(src.sender()).map(|s| s.proto);
-            s.hold = src_state;
+            s.source = net.state.and(net.src.sender()).map(|s| s.proto);
+            s.hold = net.state;
+            s.in_hold = din.state;
+            s.merged = merged;
             s.mode = mode.key();
             s.in_fps = in_fps;
             s.signal = signal;
@@ -966,26 +1028,21 @@ fn send_break(port: esp_idf_svc::sys::uart_port_t, break_us: u32, mab_us: u32) {
     Ets::delay_us(mab_us);
 }
 
-/// Logs a change of the state of the outside source. A change between live and held only adds 1
-/// to `holds`. A desk that sends only on a change gives such a change each few seconds.
-fn log_source(
-    src: &Source,
-    state: Option<SourceState>,
-    prev: &mut Option<SourceState>,
-    holds: &mut u32,
-) {
-    if state == *prev {
+/// Logs a change of the state of a desk. A change between live and held only adds 1 to `holds`.
+/// A desk that sends only on a change gives such a change each few seconds.
+fn log_source(d: &mut Desk) {
+    if d.state == d.prev_state {
         return;
     }
-    let was = std::mem::replace(prev, state);
-    let Some(state) = state else {
+    let was = std::mem::replace(&mut d.prev_state, d.state);
+    let Some(state) = d.state else {
         return;
     };
     match (was, state) {
-        (Some(SourceState::Live), SourceState::Held) => *holds += 1,
+        (Some(SourceState::Live), SourceState::Held) => d.holds += 1,
         (Some(SourceState::Held), SourceState::Live) => {}
         _ => {
-            if let Some(s) = src.sender() {
+            if let Some(s) = d.src.sender() {
                 let [a, b, c, d] = s.addr;
                 log::info!(
                     "DMX source: {:?} from {a}.{b}.{c}.{d} is {state:?}",
