@@ -3576,17 +3576,19 @@ function drvPick(v) {
   if (scenes.enabled !== (v !== 'off')) { scenes.enabled = v !== 'off'; sceneSave(); }
 }
 
-/** The names of the outside sources of the status field dmx.source. */
+/** The names of the desk protocols of the status field dmx.source. */
 const SOURCE_NAME = { dmx_in: 'DMX IN', artnet: 'Art-Net', sacn: 'sACN' };
 
 /** The desk input of the box, from the status field dmx. Empty without the field (the host). */
 function deskText() {
   const d = status && status.dmx;
   if (!d || !d.mode) return '';
-  // The source holds or fades its last frame after its sender stops (setting Signal Loss).
-  const net = d.source && d.source !== 'dmx_in' ? SOURCE_NAME[d.source] + ' ' + (d.hold || 'live')
-    : d.source === 'dmx_in' ? (d.signal ? 'DMX IN wins over Art-Net/sACN' : 'DMX IN ' + d.hold) : 'no Art-Net/sACN';
-  return (d.signal ? 'DMX IN ' + d.in_fps + ' fps' : 'no DMX IN') + ' · ' + net + ' ▶ ' + d.mode + ' ▶ DMX out';
+  // Each desk holds or fades its last frame after its sender stops (setting Signal Loss). A lost
+  // desk leaves the merge while the other desk sends.
+  const m = d.merged || [true, true], st = (hold, on) => on ? hold : 'left';
+  const din = d.signal ? 'DMX IN ' + d.in_fps + ' fps' : d.in_hold ? 'DMX IN ' + st(d.in_hold, m[0]) : 'no DMX IN';
+  const net = d.source ? SOURCE_NAME[d.source] + ' ' + st(d.hold || 'live', m[1]) : 'no Art-Net/sACN';
+  return din + ' + ' + net + ' ▶ ' + d.mode + ' ▶ DMX out';
 }
 
 let drvKey = '';
