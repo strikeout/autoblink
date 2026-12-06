@@ -296,7 +296,7 @@ pub fn scenes_lines(cfg: &ScenesConfig, s: &SceneStatus, flash: Option<u8>) -> V
         out.push("Push: turn on".into());
         return out;
     }
-    match s.row.and_then(|e| Some((e, cfg.row_for(e, s.tier)?))) {
+    match s.row.and_then(|e| Some((e, cfg.row_for(e, s.lookup)?))) {
         None => out.extend([
             "No scene now".into(),
             "Push: turn off".into(),

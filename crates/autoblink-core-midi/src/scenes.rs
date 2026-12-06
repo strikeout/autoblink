@@ -451,14 +451,11 @@ impl ScenesConfig {
         let mut n = 0;
         let mut dark = false;
         'search: for node in nodes.into_iter().flatten() {
-            let mut tried = [None::<Option<Tier>>; 3];
             for (k, &t) in tiers.iter().enumerate() {
                 // A tier of `None` in the list is the row without a tier. Skip a repeat.
-                if (k == 1 && t.is_none()) || (k == 2 && tier.is_none()) || tried.contains(&Some(t))
-                {
+                if (k == 1 && t.is_none()) || (k == 2 && tier.is_none()) {
                     continue;
                 }
-                tried[k] = Some(t);
                 let Some(r) = self.rows.iter().find(|r| r.event == node && r.tier == t) else {
                     continue;
                 };
@@ -555,6 +552,9 @@ pub struct SceneStatus {
     pub row: Option<Event>,
     /// The tier of the row of the current scene. `None` for a row without a tier.
     pub tier: Option<Tier>,
+    /// The tier that the engine looks up the rows with. An `add` chain depends on it, so a
+    /// consumer gets the presets of the current scene with `row_for(row, lookup)`.
+    pub lookup: Option<Tier>,
     /// The node of the row of the current scene when it is not `row`: a family or `Any`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub src: Option<Event>,
@@ -889,6 +889,7 @@ impl Scenes {
         SceneStatus {
             row: Some(e),
             tier: row.tier,
+            lookup: self.tier(),
             src: Some(row.node()).filter(|&n| n != e),
             step: Some(self.current_step.min(len - 1)),
             next,
@@ -2420,6 +2421,13 @@ mod tests {
             }
             rows.push(row(e, &eight));
         }
+        // Each node has a row without a tier and one tier row with 4 held presets.
+        for e in [Event::Low, Event::Body, Event::High, Event::Any] {
+            rows.push(row(e, &eight));
+            let mut r = add_row(e, Some(Tier::Peak), &[0, 1, 2, 3]);
+            r.holds = vec![1.5; 4];
+            rows.push(r);
+        }
         for e in [
             Event::Beat,
             Event::Downbeat,
@@ -2580,5 +2588,18 @@ mod tests {
         assert!(!c.rows[2].add && !c.rows[2].none);
         let j = serde_json::to_string(&c.rows[2]).unwrap();
         assert!(!j.contains("add") && !j.contains("none"));
+    }
+    #[test]
+    fn the_status_gives_the_tier_of_the_lookup() {
+        let c = cfg(vec![
+            add_row(Event::Drop, None, &[6]),
+            tier_row(Event::High, Tier::Peak, &[4]),
+        ]);
+        let mut s = Scenes::default();
+        assert_eq!(fire_at(&mut s, &c, Some(Tier::Peak), 0, 8), [4]);
+        let st = s.status(&c);
+        assert_eq!(st.tier, None);
+        assert_eq!(st.lookup, Some(Tier::Peak));
+        assert_eq!(presets_of(&c, Event::Drop, st.lookup), [4, 6]);
     }
 }

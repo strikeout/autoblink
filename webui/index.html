@@ -1441,6 +1441,7 @@ let sceneEvents = null;
 const DECAY_BEATS = [[0.125, '⅛'], [0.25, '¼'], [0.5, '½'], [1, '1'], [2, '2'], [4, '4'], [8, '8']];
 const ROW_MAX = 16;
 const EXTRA_BASE = 32; // a row entry of 32 and up is scenes.extra[entry - 32]
+let scenesSrv = null; // the last scenes of the server, for an undo
 let scenes = null, sceneSel = new Set(), sceneAnchor = null, scenePending = false;
 const sceneDraft = {}; // the settings of the rows without presets, by row key
 const sceneRowEls = new Map();
@@ -1527,8 +1528,11 @@ function sceneSave() {
   const rows = scenes.rows.map((r) => Object.assign({}, r, { holds: r.holds.some((v) => v > 0) ? r.holds : undefined,
     add: r.add || undefined, none: r.none || undefined }));
   const cmd = Object.assign({ type: 'scenes_set' }, scenes, { rows });
-  if (JSON.stringify(cmd).length > MAX_COMMAND) toast('The rules are too large for the box. Remove some presets or rules.');
-  send(cmd);
+  // The box closes the connection for a larger command. The page then undoes the change.
+  if (JSON.stringify(cmd).length > MAX_COMMAND && scenesSrv) {
+    toast('The rules are too large for the box. Remove some presets or rules first.');
+    scenes = JSON.parse(JSON.stringify(scenesSrv));
+  } else send(cmd);
   renderScenes();
 }
 
@@ -1553,6 +1557,7 @@ function sceneEdit(key, f) {
 function onScenes(m) {
   delete m.type;
   scenes = m;
+  scenesSrv = JSON.parse(JSON.stringify(m));
   // Do not rebuild under an input that has the focus.
   const typing = document.activeElement && document.activeElement.tagName === 'INPUT';
   if ($('p-scenes').contains(document.activeElement) && typing) scenePending = true;
@@ -1819,7 +1824,6 @@ function renderSceneLive(sc) {
   }
   sceneEvents = events || null;
   const curKey = sc && sc.row ? keyOf(sc.src || sc.row, sc.tier) : null;
-  const curOff = curKey ? Math.max(0, ruleCell(...keySplit(curKey)).presets.length - sceneRow(curKey).presets.length) : 0;
   for (const [key, el] of sceneRowEls) {
     const [ev] = keySplit(key);
     const cur = !!sc && PHRASES.includes(ev) && sc.phrase === ev;
@@ -1831,8 +1835,8 @@ function renderSceneLive(sc) {
     // Each row shows the preset that it sent last. The current scene also shows the next one.
     const last = sc && sc.last ? sc.last[SCENE_EVENTS.indexOf(ev)] : null;
     [...el.drop.querySelectorAll('.chip')].forEach((c, i) => {
-      c.classList.toggle('live', scenes.enabled && (on ? sc.step === i + curOff : last === i));
-      c.classList.toggle('next', on && sc.next === i + curOff && sc.next !== sc.step);
+      c.classList.toggle('live', scenes.enabled && (on ? sc.step === i : last === i));
+      c.classList.toggle('next', on && sc.next === i && sc.next !== sc.step);
     });
     const r = sceneRow(key);
     const text = on && r.presets.length > 1
@@ -2021,6 +2025,7 @@ function ruleMake(ev, tier, c) {
       return m;
     })));
   }
+  if (c.dark && !c.row) sceneEdit(keyOf(ev, tier), (r) => { r.none = true; });
   if (c.row && c.rowFrom) {
     const src = c.row, holds = c.chain.flatMap((r) => alignHolds(r).holds);
     sceneEdit(keyOf(ev, tier), (r) => {
@@ -2165,7 +2170,7 @@ function tlLanes(blocks, x, tiers, energy, mic) {
     if (b.now) {
       // The console keeps the latched row until the next phrase, and the box keeps the picks of the pilot.
       const sc = status.scene, au = status.auto;
-      if (sc && sc.row === b.ev) c = Object.assign({}, c, { presets: ruleCell(sc.src || sc.row, sc.tier).presets, leafKey: keyOf(sc.src || sc.row, sc.tier) });
+      if (sc && sc.row === b.ev) c = Object.assign({}, c, { presets: ruleCell(sc.row, sc.lookup || null).presets, leafKey: keyOf(sc.src || sc.row, sc.tier) });
       if (tiers && au && show) c.moves = show.auto.moves.flatMap((m, i) => ((au.moves >> i) & 1 ? [{ i, from: null }] : []));
     }
     b.c = c;
@@ -2747,7 +2752,7 @@ function renderAutoLive() {
   for (const id of ['nwmeter', 'lvmeter']) { $(id).hidden = !a; if (a) $(id).style.left = a.spot + '%'; }
   set('nwnext', [a && a.pinned && 'pinned: ' + tierName(a.pinned), a && a.drop_in_beats != null && 'drop in ~' + Math.max(1, Math.round(a.drop_in_beats / 4)) + ' bars'].filter(Boolean).join(' · '));
   // The chips change only with the scene or the moves.
-  const p = sc && sc.row && sc.step != null ? ruleCell(sc.src || sc.row, sc.tier).presets[sc.step] : undefined;
+  const p = sc && sc.row && sc.step != null ? ruleCell(sc.row, sc.lookup || null).presets[sc.step] : undefined;
   const k = [p, a && a.moves, show && JSON.stringify(show.auto.moves), JSON.stringify(scenes.labels)].join('|');
   if (k === nowChips) return;
   nowChips = k;
