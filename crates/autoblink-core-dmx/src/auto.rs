@@ -183,7 +183,11 @@ impl Auto {
         });
         self.moves.truncate(MAX_MOVES);
         for m in &mut self.moves {
-            if !m.phrase.is_some_and(Event::is_bucket) {
+            // A move belongs to a phrase bucket or a family node. `Any` is the move without a phrase.
+            if !m
+                .phrase
+                .is_some_and(|e| e.is_bucket() || (e.is_node() && e != Event::Any))
+            {
                 m.phrase = None;
             }
             m.half_beats = snap(m.half_beats);

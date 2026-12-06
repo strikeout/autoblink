@@ -304,9 +304,11 @@ pub fn scenes_lines(cfg: &ScenesConfig, s: &SceneStatus, flash: Option<u8>) -> V
         ]),
         Some((e, row)) => {
             let at = |i: u8| {
-                row.presets
-                    .get(usize::from(i))
-                    .map_or(String::new(), |&p| preset_name(cfg, p))
+                if i < row.len() {
+                    preset_name(cfg, row.preset(i))
+                } else {
+                    String::new()
+                }
             };
             let next = match (s.next, s.bars_left) {
                 (None, _) => "Next: random".into(),

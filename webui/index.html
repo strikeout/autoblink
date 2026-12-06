@@ -243,6 +243,12 @@ input.num.text{width:150px;text-align:left}
 .rules .topev.sel{border-color:var(--accent)}
 .rules .badge{background:var(--play);color:#000;font-size:9px;font-weight:700;padding:1px 4px;border-radius:3px}
 .rules .from,.ruled .from{color:var(--dim);font-size:10px}
+.rules .rh.node{color:var(--accent);text-transform:uppercase;letter-spacing:1.5px;font-size:11px}
+.rules .rh.node small{text-transform:none;letter-spacing:0}
+.rules .rh.child{padding-left:14px;border-left:2px solid var(--border)}
+.rules .own,.rules .inh{display:inline-flex;flex-wrap:wrap;gap:4px}
+.rules .addm{font-weight:700;color:var(--play)}
+.rules .dark,#ruled .dark{font-size:10px;font-weight:700;letter-spacing:1px;text-transform:uppercase;border:1px solid var(--dim);color:var(--dim);border-radius:4px;padding:1px 5px}
 .inh{opacity:.45}
 .mvc{display:inline-flex;gap:4px;align-items:center;font-size:11px;border:1px dashed #3a3a5a;border-radius:10px;padding:1px 7px;color:var(--text);white-space:nowrap}
 .mvc b{font-weight:600}
@@ -1485,6 +1491,17 @@ function alignHolds(r) {
 const PHRASES = SCENE_EVENTS.slice(0, 6);
 const TIER_KEYS = ['calm', 'groove', 'peak'];
 const ROW_MAX_TIER = 8;
+// The fallback tree: a phrase, its family node, then Any phrase. `Event::family` in autoblink-core-midi.
+const FAMILIES = [['low', 'Low', 'Intro · Break · Outro', ['intro', 'break', 'outro']], ['body', 'Body', 'Groove', ['groove']],
+  ['high', 'High', 'Build · Drop', ['build', 'drop']]];
+const NODES = ['low', 'body', 'high', 'any'];
+const familyOf = (ev) => (FAMILIES.find((f) => f[3].includes(ev)) || [null])[0];
+/** True for a phrase or a node: the rows of the tree can have a tier, add or none. */
+const isTree = (ev) => PHRASES.includes(ev) || NODES.includes(ev);
+/** The nodes that a cell looks in, the cell itself first. */
+const parentsOf = (ev) => (PHRASES.includes(ev) ? [ev, familyOf(ev), 'any'] : ev === 'any' ? ['any'] : NODES.includes(ev) ? [ev, 'any'] : [ev]);
+/** The tiers that a cell looks in: the tier, then Groove, then Every tier. */
+const tiersOf = (tier) => (tier ? [tier, ...(tier === 'groove' ? [] : ['groove']), null] : [null]);
 const keyOf = (ev, tier) => (tier ? ev + '|' + tier : ev);
 const keySplit = (k) => { const [ev, tier] = k.split('|'); return [ev, tier || null]; };
 
@@ -1493,18 +1510,25 @@ function sceneRow(key) {
   const [ev, tier] = keySplit(key);
   return alignHolds(scenes.rows.find((r) => r.event === ev && (r.tier || null) === tier)
     || sceneDraft[key] || (sceneDraft[key] = Object.assign({
-      event: ev, presets: [], holds: [], advance: PHRASES.includes(ev) ? 2 : 0, order: 'up',
+      event: ev, presets: [], holds: [], advance: isTree(ev) ? 2 : 0, order: 'up',
       gate: SCENE_RHYTHM.includes(ev) ? 'hold' : 'pulse', decay: { beats: 0.5 } }, tier ? { tier } : {})));
 }
 
 /** All row keys in the order of the settings: each event, and for a phrase also its tier rows. */
-const sceneKeys = () => SCENE_GROUPS.flatMap((g) => g[3]).flatMap(([ev]) => (PHRASES.includes(ev) ? [ev, ...TIER_KEYS.map((t) => keyOf(ev, t))] : [ev]));
+const sceneKeys = () => [...SCENE_GROUPS.flatMap((g) => g[3]).map(([ev]) => ev), ...NODES]
+  .flatMap((ev) => (isTree(ev) ? [ev, ...TIER_KEYS.map((t) => keyOf(ev, t))] : [ev]));
+
+/** The most bytes of a command that the box takes (`MAX_COMMAND_LEN` in webui.rs). */
+const MAX_COMMAND = 8192;
 
 function sceneSave() {
-  scenes.rows = sceneKeys().map(sceneRow).filter((r) => r.presets.length);
-  // The box has little room for the command, so a row without holds sends none.
-  const rows = scenes.rows.map((r) => (r.holds.some((v) => v > 0) ? r : Object.assign({}, r, { holds: undefined })));
-  send(Object.assign({ type: 'scenes_set' }, scenes, { rows }));
+  scenes.rows = sceneKeys().map(sceneRow).filter((r) => r.presets.length || r.none);
+  // The box has little room for the command, so a row leaves out its empty fields.
+  const rows = scenes.rows.map((r) => Object.assign({}, r, { holds: r.holds.some((v) => v > 0) ? r.holds : undefined,
+    add: r.add || undefined, none: r.none || undefined }));
+  const cmd = Object.assign({ type: 'scenes_set' }, scenes, { rows });
+  if (JSON.stringify(cmd).length > MAX_COMMAND) toast('The rules are too large for the box. Remove some presets or rules.');
+  send(cmd);
   renderScenes();
 }
 
@@ -1512,12 +1536,17 @@ function sceneSave() {
 function sceneEdit(key, f) {
   const r = sceneRow(key), max = r.tier ? ROW_MAX_TIER : ROW_MAX;
   holdPop = null;
+  const wasNone = !!r.none;
   f(r);
+  // A preset in a none row turns it into a normal row.
+  if (wasNone && r.none && r.presets.length) r.none = false;
+  if (r.none) { r.presets = []; r.add = false; }
   if (r.presets.length > max) toast('A row of one tier holds at most ' + max + ' presets.');
   r.presets = r.presets.slice(0, max);
   r.holds = alignHolds(r).holds.slice(0, max);
-  if (r.presets.length && !scenes.rows.includes(r)) { scenes.rows.push(r); delete sceneDraft[key]; }
-  if (!r.presets.length) { scenes.rows = scenes.rows.filter((x) => x !== r); sceneDraft[key] = r; }
+  const keep = r.presets.length || r.none;
+  if (keep && !scenes.rows.includes(r)) { scenes.rows.push(r); delete sceneDraft[key]; }
+  if (!keep) { scenes.rows = scenes.rows.filter((x) => x !== r); sceneDraft[key] = r; }
   sceneSave();
 }
 
@@ -1789,7 +1818,8 @@ function renderSceneLive(sc) {
     });
   }
   sceneEvents = events || null;
-  const curKey = sc && sc.row ? keyOf(sc.row, sc.tier) : null;
+  const curKey = sc && sc.row ? keyOf(sc.src || sc.row, sc.tier) : null;
+  const curOff = curKey ? Math.max(0, ruleCell(...keySplit(curKey)).presets.length - sceneRow(curKey).presets.length) : 0;
   for (const [key, el] of sceneRowEls) {
     const [ev] = keySplit(key);
     const cur = !!sc && PHRASES.includes(ev) && sc.phrase === ev;
@@ -1801,8 +1831,8 @@ function renderSceneLive(sc) {
     // Each row shows the preset that it sent last. The current scene also shows the next one.
     const last = sc && sc.last ? sc.last[SCENE_EVENTS.indexOf(ev)] : null;
     [...el.drop.querySelectorAll('.chip')].forEach((c, i) => {
-      c.classList.toggle('live', scenes.enabled && (on ? sc.step === i : last === i));
-      c.classList.toggle('next', on && sc.next === i && sc.next !== sc.step);
+      c.classList.toggle('live', scenes.enabled && (on ? sc.step === i + curOff : last === i));
+      c.classList.toggle('next', on && sc.next === i + curOff && sc.next !== sc.step);
     });
     const r = sceneRow(key);
     const text = on && r.presets.length > 1
@@ -1820,36 +1850,52 @@ let selCell = { ev: 'drop', tier: null }, rulesKey = '', ruledKey = null;
 /** True when the table shows the tier columns: the autopilot exists and Manual rules is off. */
 const tiersOn = () => !!(caps && caps.has('auto') && show && drvNow() !== 'manual');
 const tierName = (t) => (t ? TIERS[TIER_KEYS.indexOf(t)][0] : 'Every tier');
-const fromName = (f) => (f === 'every' ? 'Every tier' : f === 'any' ? 'Any phrase' : tierName(f));
-const evName = (ev) => (ev ? (SCENE_GROUPS.flatMap((g) => g[3]).find(([e]) => e === ev) || [ev, ev])[1] : 'Any phrase');
+const evName = (ev) => (!ev || ev === 'any' ? 'Any phrase' : (FAMILIES.find((f) => f[0] === ev) || SCENE_GROUPS.flatMap((g) => g[3]).find(([e]) => e === ev) || [ev, ev])[1]);
+/** The name of the cell of a row key, for example "High · Peak". */
+const fromName = (key) => { const [e, t] = keySplit(key); return evName(e) + ' · ' + tierName(t); };
 
 /**
- * The parts that play in the cell (ev, tier). `rowFrom` and each `from` name the source: a tier,
- * 'every' for the row without a tier, 'any' for a move without a phrase, or null for the cell itself.
- * The fallback is the one of `Scenes::row_for` and `move_cands`.
+ * The parts that play in the cell (ev, tier), with the fallback of `ScenesConfig::resolve` and
+ * `move_cands`. `chain` is the rows of the console scene, the root first and the matched row
+ * last. `presets` is their presets in that order. `leafKey` is the key of the matched row, and
+ * `rowFrom` is that key when it is not the cell. `dark` is the key of the none row that stops
+ * the fallback. The `from` of a move is the key of its cell, or null for the cell itself.
  */
 function ruleCell(ev, tier) {
-  let row = null, rowFrom = null;
-  const own = (t) => scenes.rows.find((r) => r.event === ev && (r.tier || null) === t && r.presets.length) || null;
-  if (ev) {
-    for (let t = tier ? TIER_KEYS.indexOf(tier) : -1; t >= 0 && !row; t--) {
-      row = own(TIER_KEYS[t]);
-      if (row) rowFrom = TIER_KEYS[t] === tier ? null : TIER_KEYS[t];
+  const own = ev ? keyOf(ev, tier) : null, chain = [];
+  let dark = null;
+  if (ev && isTree(ev)) {
+    find: for (const n of parentsOf(ev)) {
+      for (const t of tiersOf(tier)) {
+        const r = scenes.rows.find((x) => x.event === n && (x.tier || null) === t);
+        if (!r) continue;
+        if (r.none) { if (!chain.length) dark = keyOf(n, t); break find; }
+        if (!r.presets.length) continue;
+        chain.unshift(r);
+        if (!r.add) break find;
+      }
     }
-    if (!row) { row = own(null); if (row && tier) rowFrom = 'every'; }
+  } else if (ev) {
+    const r = scenes.rows.find((x) => x.event === ev && !x.tier && x.presets.length);
+    if (r) chain.push(r);
   }
+  const row = chain.length ? chain[chain.length - 1] : null, leafKey = row ? keyOf(row.event, row.tier || null) : null;
   const moves = [], ms = (show && show.auto.moves) || [];
-  if (tier && (!ev || PHRASES.includes(ev))) {
-    const ti = TIER_KEYS.indexOf(tier), tkey = (m) => JSON.stringify(m.target);
+  if (tier && (!ev || isTree(ev))) {
+    const tkey = (m) => JSON.stringify(m.target);
     for (const tg of new Set(ms.map(tkey))) {
-      const fill = (ph, t) => ms.flatMap((m, i) => (tkey(m) === tg && (m.phrase || null) === ph && apTier(m.spot) === t ? [i] : []));
+      const fill = (ph, t) => ms.flatMap((m, i) => (tkey(m) === tg && (m.phrase || 'any') === ph && apTier(m.spot) === t ? [i] : []));
       let got = [], from = null;
-      for (let t = ti; ev && t >= 0 && !got.length; t--) { got = fill(ev, t); from = t === ti ? null : TIER_KEYS[t]; }
-      if (!got.length) { got = fill(null, ti); from = ev ? 'any' : null; }
+      find: for (const n of parentsOf(ev || 'any')) {
+        for (const t of tiersOf(tier).filter(Boolean)) {
+          got = fill(n, TIER_KEYS.indexOf(t));
+          if (got.length) { from = keyOf(n, t) === keyOf(ev || 'any', tier) ? null : keyOf(n, t); break find; }
+        }
+      }
       for (const i of got) moves.push({ i, from });
     }
   }
-  return { row, rowFrom, moves };
+  return { row, chain, presets: chain.flatMap((r) => r.presets), leafKey, rowFrom: leafKey && leafKey !== own ? leafKey : null, dark, moves };
 }
 
 /** A box move as a small chip: the target and the effect. Strobe and blackout are red. */
@@ -1868,23 +1914,26 @@ function selectCell(ev, tier) {
 
 /** One cell of the table. */
 function ruleCellView(ev, t, tiers, nowCell, live) {
-  const c = ruleCell(ev, t), el = h('div', 'rc' + (selCell.ev === ev && selCell.tier === t ? ' sel' : ''));
-  if (ev) el.dataset.ev = keyOf(ev, t);
-  if (ev && keyOf(ev, t) === nowCell) {
+  const c = ruleCell(ev, t), own = keyOf(ev, t), el = h('div', 'rc' + (selCell.ev === ev && selCell.tier === t ? ' sel' : ''));
+  el.dataset.ev = own;
+  if (own === nowCell) {
     el.classList.add('now');
     el.append(h('span', 'badge', 'NOW'));
   }
-  if (c.row) {
-    // A drag moves a preset to another cell, and Shift copies it. A preset of a lower tier is always a copy.
-    const from = keyOf(ev, c.row.tier || null);
-    const chips = c.row.presets.map((p, pos) => {
+  if (c.dark) el.append(h('span', 'dark', 'none'), ...(c.dark !== own ? [h('span', 'from', 'from ' + fromName(c.dark))] : []));
+  // A drag moves a preset to another cell, and Shift copies it. A preset of another cell is always a copy.
+  for (const r of c.chain) {
+    const key = keyOf(r.event, r.tier || null), inh = key !== own;
+    const chips = r.presets.map((p, pos) => {
       const chip = sceneChip(p, true);
-      sceneDrag(chip, { from: 'row', ev: from, pos, copy: !!c.rowFrom });
+      sceneDrag(chip, { from: 'row', ev: key, pos, copy: inh });
       return chip;
     });
-    if (c.rowFrom) el.append(h('span', 'inh', ...chips), h('span', 'from', 'from ' + fromName(c.rowFrom)));
-    else el.append(...chips);
+    if (!inh && r.add) el.append(h('span', 'addm', '+'));
+    el.append(inh ? h('span', 'inh', ...chips) : h('span', 'own', ...chips));
   }
+  if (c.rowFrom) el.append(h('span', 'from', 'from ' + fromName(c.rowFrom)));
+  else if (c.chain.length > 1) el.append(h('span', 'from', 'adds to ' + fromName(keyOf(c.chain[c.chain.length - 2].event, c.chain[c.chain.length - 2].tier || null))));
   if (tiers && show) {
     for (const { i, from } of c.moves) {
       const chip = moveChip(show.auto.moves[i], (live >> i) & 1);
@@ -1894,7 +1943,7 @@ function ruleCellView(ev, t, tiers, nowCell, live) {
     const mf = [...new Set(c.moves.filter((m) => m.from).map((m) => m.from))];
     if (mf.length) el.append(h('span', 'from', 'moves from ' + mf.map(fromName).join(', ')));
   }
-  if (!c.row && !(tiers && c.moves.length)) el.append(h('span', 'from', t ? 'empty' : 'no scene'));
+  if (!c.chain.length && !c.dark && !(tiers && c.moves.length)) el.append(h('span', 'from', t ? 'empty' : 'no scene'));
   // A click only selects the cell. A preset goes into a cell by a drag, or by a tap on the row of the editor.
   el.addEventListener('click', () => selectCell(ev, t));
   return el;
@@ -1924,21 +1973,24 @@ function renderRules() {
     th.append(c);
     out.push(th);
   }
-  const nowKey = sc && sc.row ? keyOf(sc.row, sc.tier) : null, live = (au && au.moves) || 0;
+  const nowKey = sc && sc.row ? keyOf(sc.src || sc.row, sc.tier) : null, live = (au && au.moves) || 0;
   // The NOW cell is the cell of the playing phrase in the column of the tier. When the latched
   // tier of the engine is not the tier of the status yet, it is the cell of the playing row.
   let nowCell = null;
   if (sc && sc.row && PHRASES.includes(sc.row)) {
-    const col = tiers && au && au.on ? au.tier : null, c = ruleCell(sc.row, col);
-    nowCell = c.row && keyOf(sc.row, c.row.tier || null) === nowKey ? keyOf(sc.row, col) : nowKey;
+    const col = tiers && au && au.on ? au.tier : null;
+    nowCell = ruleCell(sc.row, col).leafKey === nowKey ? keyOf(sc.row, col) : nowKey;
   }
-  for (const [ev, label, sub] of SCENE_GROUPS[0][3]) {
-    out.push(h('div', 'rh', label, h('small', null, sub)));
+  // The tree: Any phrase, then each family with its phrases.
+  const line = (ev, label, sub, cls) => {
+    out.push(h('div', 'rh ' + cls, label, h('small', null, sub)));
     for (const t of cols) out.push(ruleCellView(ev, t, tiers, nowCell, live));
-  }
-  if (tiers) {
-    out.push(h('div', 'rh', 'Any phrase', h('small', null, 'box moves for each phrase')));
-    for (const t of cols) out.push(t ? ruleCellView(null, t, tiers, nowCell, live) : h('div', 'rc none', '—'));
+  };
+  line('any', 'Any phrase', 'when the phrase has no rule', 'node');
+  const names = Object.fromEntries(SCENE_GROUPS[0][3].map(([e, l, sub]) => [e, [l, sub]]));
+  for (const [fam, label, sub, kids] of FAMILIES) {
+    line(fam, label, sub, 'node');
+    for (const ev of kids) line(ev, names[ev][0], names[ev][1], 'child');
   }
   const top = h('div', 'rc span');
   top.title = SCENE_GROUPS[1][1];
@@ -1963,13 +2015,18 @@ function ruleMake(ev, tier, c) {
   const ti = TIER_KEYS.indexOf(tier), inh = c.moves.filter((m) => m.from);
   if (show && inh.length) {
     if (show.auto.moves.length + inh.length > 32) return toast('The autopilot has at most 32 moves.');
-    showEdit(() => show.auto.moves.push(...inh.map(({ i }) => Object.assign(JSON.parse(JSON.stringify(show.auto.moves[i])), { phrase: ev, spot: TIERS[ti][2] }))));
+    showEdit(() => show.auto.moves.push(...inh.map(({ i }) => {
+      const m = Object.assign(JSON.parse(JSON.stringify(show.auto.moves[i])), { spot: TIERS[ti][2] });
+      if (ev && ev !== 'any') m.phrase = ev; else delete m.phrase;
+      return m;
+    })));
   }
   if (c.row && c.rowFrom) {
-    const src = c.row;
+    const src = c.row, holds = c.chain.flatMap((r) => alignHolds(r).holds);
     sceneEdit(keyOf(ev, tier), (r) => {
-      r.presets = src.presets.slice();
-      r.holds = alignHolds(src).holds.slice();
+      r.presets = c.presets.slice();
+      r.holds = holds;
+      r.add = false;
       Object.assign(r, { advance: src.advance, order: src.order, gate: src.gate, decay: Object.assign({}, src.decay) });
     });
   }
@@ -1988,34 +2045,50 @@ function renderRuleEditor() {
   test.title = 'Plays the first console scene and the first box move of this rule.';
   test.disabled = !c.row && !c.moves.length;
   test.addEventListener('click', () => {
-    if (c.row) send({ type: 'scene_test', preset: c.row.presets[0] });
+    if (c.row) send({ type: 'scene_test', preset: c.presets[0] });
     if (c.moves.length) send({ type: 'auto_try', move: c.moves[0].i });
   });
   const parts = [h('div', 'rhead', h('b', null, 'Rule · ' + evName(ev) + ' at'), tag, test),
     h('div', 'banner', 'This rule plays on every track.')];
-  const inh = (c.row && c.rowFrom) || (c.moves.find((m) => m.from) || {}).from;
-  if (ev && tier && inh) {
+  const inh = c.rowFrom || (c.dark && c.dark !== keyOf(ev, tier) && c.dark) || (c.moves.find((m) => m.from) || {}).from;
+  if (ev && inh) {
     const edit = h('button', null, 'Edit the ' + fromName(inh) + ' rule');
-    edit.addEventListener('click', () => (inh === 'any' ? selectCell(null, tier) : selectCell(ev, inh === 'every' ? null : inh)));
-    const make = h('button', null, 'Make a rule for ' + tierName(tier));
+    edit.addEventListener('click', () => selectCell(...keySplit(inh)));
+    const make = h('button', null, 'Make a rule for ' + fromName(keyOf(ev, tier)));
     make.title = 'Copies the parts from the other rule into this rule.';
     make.addEventListener('click', () => ruleMake(ev, tier, c));
     parts.push(h('div', 'banner', 'Parts of this rule come from the ' + fromName(inh) + ' rule.', h('div', 'btns', edit, make)));
   }
   if (ev) {
+    const key = keyOf(ev, tier), r = sceneRow(key);
     parts.push(h('div', 'lbl', 'Console scene'));
-    if (c.row && c.rowFrom) parts.push(h('div', 'inhrow', h('span', 'inh', ...c.row.presets.map((p) => sceneChip(p, true))), h('span', 'from', 'from ' + fromName(c.rowFrom))));
-    ruledKey = keyOf(ev, tier);
-    parts.push(h('div', 'slots', ...sceneRowView(ruledKey, evName(ev), '')));
+    if (isTree(ev)) {
+      // Replace, add to the parent rule, or stop the fallback.
+      const mode = r.none ? 'none' : r.add ? 'add' : 'replace';
+      const seg = h('span', 'seg', ...[['replace', 'Replace'], ['add', '+ Add'], ['none', 'None']].map(([v, l]) => {
+        const b = h('button', v === mode ? 'on' : null, l);
+        b.addEventListener('click', () => sceneEdit(key, (x) => { x.add = v === 'add'; x.none = v === 'none'; }));
+        return b;
+      }));
+      const help = { replace: 'The presets of this rule replace the rule above it in the tree.',
+        add: 'This rule plays the rule above it in the tree, then its own presets.',
+        none: 'No console scene. The phrase ends the held scene, and the rules above it do not play.' }[mode];
+      parts.push(h('div', 'inhrow', seg, h('span', 'from', help)));
+    }
+    const above = c.chain.filter((x) => x !== r);
+    if (above.length && !r.none) parts.push(h('div', 'inhrow', h('span', 'inh', ...above.flatMap((x) => x.presets.map((p) => sceneChip(p, true)))),
+      h('span', 'from', (r.add && r.presets.length ? 'then these · from ' : 'from ') + fromName(c.rowFrom || keyOf(above[above.length - 1].event, above[above.length - 1].tier || null)))));
+    ruledKey = key;
+    if (!r.none) parts.push(h('div', 'slots', ...sceneRowView(ruledKey, evName(ev), '')));
   }
-  if (tiers && tier && show && (!ev || PHRASES.includes(ev))) {
+  if (tiers && tier && show && (!ev || isTree(ev))) {
     const s = (status && status.auto) || {}, list = h('div', 'aprow');
     for (const { i, from } of c.moves) {
       const card = apCard(show.auto.moves[i], i, false, (s.moves >> i) & 1);
       if (from) card.append(h('span', 'from', 'from ' + fromName(from)));
       list.append(card);
     }
-    list.append(apAdd('+ target · effect', () => apNewMove(TIERS[TIER_KEYS.indexOf(tier)][2], ev)));
+    list.append(apAdd('+ target · effect', () => apNewMove(TIERS[TIER_KEYS.indexOf(tier)][2], ev === 'any' ? null : ev)));
     parts.push(h('div', 'lbl', ev ? 'Box adds on top' : 'Box moves for each phrase of ' + tierName(tier)), list);
   }
   box.replaceChildren(...parts);
@@ -2092,11 +2165,11 @@ function tlLanes(blocks, x, tiers, energy, mic) {
     if (b.now) {
       // The console keeps the latched row until the next phrase, and the box keeps the picks of the pilot.
       const sc = status.scene, au = status.auto;
-      if (sc && sc.row === b.ev) c = Object.assign({}, c, { row: sceneRow(keyOf(sc.row, sc.tier)) });
+      if (sc && sc.row === b.ev) c = Object.assign({}, c, { presets: ruleCell(sc.src || sc.row, sc.tier).presets, leafKey: keyOf(sc.src || sc.row, sc.tier) });
       if (tiers && au && show) c.moves = show.auto.moves.flatMap((m, i) => ((au.moves >> i) & 1 ? [{ i, from: null }] : []));
     }
     b.c = c;
-    b.src = c.row ? keyOf(b.ev, c.row.tier || null) : b.own;
+    b.src = c.leafKey || b.own;
   }
   // A lane shows one block for neighbours with the same content. A click picks the phrase under the pointer.
   const lay = (lane, key, make) => {
@@ -2134,8 +2207,9 @@ function tlLanes(blocks, x, tiers, energy, mic) {
     e.style.setProperty('--tc', 'var(--tc' + TIER_KEYS.indexOf(b.t) + ')');
     return e;
   });
-  lay(L.cs, (b) => (b.ev ? (b.c.row ? b.c.row.presets.join() : '-') : null),
-    (b) => h('div', 'blk cs', ...(b.c.row ? [sceneChip(b.c.row.presets[0], true), b.c.row.presets.length > 1 && h('small', null, '+' + (b.c.row.presets.length - 1))] : [h('span', 'from', '—')])));
+  lay(L.cs, (b) => (b.ev ? (b.c.presets.length ? b.c.presets.join() : b.c.dark ? 'x' : '-') : null),
+    (b) => h('div', 'blk cs', ...(b.c.presets.length ? [sceneChip(b.c.presets[0], true), b.c.presets.length > 1 && h('small', null, '+' + (b.c.presets.length - 1))]
+      : [h('span', 'from', b.c.dark ? 'none' : '—')])));
   if (tiers && show) lay(L.bx, (b) => (b.ev ? b.c.moves.map((m) => m.i).join() : null),
     (b) => h('div', 'blk bx', ...b.c.moves.map(({ i }) => moveChip(show.auto.moves[i], 0))));
   const en = lane('en');
@@ -2673,7 +2747,7 @@ function renderAutoLive() {
   for (const id of ['nwmeter', 'lvmeter']) { $(id).hidden = !a; if (a) $(id).style.left = a.spot + '%'; }
   set('nwnext', [a && a.pinned && 'pinned: ' + tierName(a.pinned), a && a.drop_in_beats != null && 'drop in ~' + Math.max(1, Math.round(a.drop_in_beats / 4)) + ' bars'].filter(Boolean).join(' · '));
   // The chips change only with the scene or the moves.
-  const row = sc && sc.row && sc.step != null ? sceneRow(keyOf(sc.row, sc.tier)) : null, p = row ? row.presets[sc.step] : undefined;
+  const p = sc && sc.row && sc.step != null ? ruleCell(sc.src || sc.row, sc.tier).presets[sc.step] : undefined;
   const k = [p, a && a.moves, show && JSON.stringify(show.auto.moves), JSON.stringify(scenes.labels)].join('|');
   if (k === nowChips) return;
   nowChips = k;

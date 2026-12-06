@@ -51,6 +51,14 @@ pub enum Event {
     MasterChange,
     BassCut,
     BassReturn,
+    /// The node of the phrase family Intro, Break and Outro. Only a row has it. No event fires it.
+    Low,
+    /// The node of the phrase family Groove.
+    Body,
+    /// The node of the phrase family Build and Drop.
+    High,
+    /// The node of all phrases: the root of the fallback tree.
+    Any,
 }
 
 const EVENT_COUNT: usize = 16;
@@ -110,6 +118,21 @@ impl Event {
             self,
             Event::Intro | Event::Groove | Event::Build | Event::Drop | Event::Break | Event::Outro
         )
+    }
+
+    /// Returns true for the nodes of the fallback tree: Low, Body, High and Any.
+    pub fn is_node(self) -> bool {
+        matches!(self, Event::Low | Event::Body | Event::High | Event::Any)
+    }
+
+    /// Returns the family node of a phrase bucket.
+    pub fn family(self) -> Option<Event> {
+        match self {
+            Event::Intro | Event::Break | Event::Outro => Some(Event::Low),
+            Event::Groove => Some(Event::Body),
+            Event::Build | Event::Drop => Some(Event::High),
+            _ => None,
+        }
     }
 
     /// Returns true for the rows of the Rhythm group.
@@ -187,6 +210,85 @@ pub struct Row {
     /// A row without holds leaves the key out, so that the JSON stays small.
     #[serde(default, skip_serializing_if = "no_holds")]
     pub holds: Vec<f64>,
+    /// The row plays the row of its parent in the fallback tree, then its own presets.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub add: bool,
+    /// The row has no presets and stops the fallback. The phrase then ends the held scene.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub none: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+/// The most rows on one path of the fallback tree: 3 nodes with 3 tiers each.
+const MAX_CHAIN: usize = 9;
+
+/// The row that an event plays: the matched row of the fallback tree and the parent rows that it
+/// adds to. The fields come from the matched row. `event` is the event that fired.
+#[derive(Debug, Clone, Copy)]
+pub struct RowRef<'a> {
+    pub event: Event,
+    pub tier: Option<Tier>,
+    pub advance: u8,
+    pub order: Order,
+    pub gate: Gate,
+    pub decay: Decay,
+    /// The rows, the root first and the matched row last.
+    chain: [Option<&'a Row>; MAX_CHAIN],
+}
+
+impl<'a> RowRef<'a> {
+    fn rows(&self) -> impl Iterator<Item = &'a Row> + '_ {
+        self.chain.iter().flatten().copied()
+    }
+
+    /// The number of presets of all rows in the chain.
+    pub fn len(&self) -> u8 {
+        self.rows().map(|r| r.presets.len()).sum::<usize>().min(255) as u8
+    }
+
+    /// Always false: a matched row has at least one preset.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    fn entry(&self, i: u8) -> Option<(&'a Row, usize)> {
+        let mut i = usize::from(i);
+        for r in self.rows() {
+            if i < r.presets.len() {
+                return Some((r, i));
+            }
+            i -= r.presets.len();
+        }
+        None
+    }
+
+    /// The preset of step `i`.
+    pub fn preset(&self, i: u8) -> u8 {
+        self.entry(i).map_or(0, |(r, j)| r.presets[j])
+    }
+
+    /// The hold of step `i` in beats. 0 is no hold.
+    pub fn hold(&self, i: u8) -> f64 {
+        self.entry(i)
+            .and_then(|(r, j)| r.holds.get(j).copied())
+            .unwrap_or(0.0)
+    }
+
+    /// The node of the matched row: the event itself, a family or `Any`.
+    pub fn node(&self) -> Event {
+        self.rows().last().map_or(self.event, |r| r.event)
+    }
+}
+
+/// The result of a lookup in the fallback tree.
+enum Resolved<'a> {
+    Row(RowRef<'a>),
+    /// A row with `none` stopped the fallback.
+    Dark,
+    Missing,
 }
 
 fn no_holds(holds: &[f64]) -> bool {
@@ -296,37 +398,102 @@ impl ScenesConfig {
                 Decay::Beats(_) => Decay::default(),
             };
             let key = (row.event, row.tier);
-            // Only a phrase bucket row can have a tier.
-            let keep = !row.presets.is_empty()
+            // Only a phrase bucket row or a node row can have a tier, add or stop the fallback.
+            let tree = row.event.is_bucket() || row.event.is_node();
+            row.add &= tree;
+            row.none &= tree;
+            if row.none {
+                row.add = false;
+                row.presets.clear();
+                row.holds.clear();
+            }
+            let keep = (!row.presets.is_empty() || row.none)
                 && !seen.contains(&key)
-                && (row.tier.is_none() || row.event.is_bucket());
+                && (row.tier.is_none() || tree);
             seen.push(key);
             keep
         });
     }
 
     /// Returns the row of `event` without a tier, when it has presets.
-    pub fn row(&self, event: Event) -> Option<&Row> {
+    pub fn row(&self, event: Event) -> Option<RowRef<'_>> {
         self.row_for(event, None)
     }
 
-    /// Returns the row of `event` for the tier `tier`. For a phrase bucket, the order is the row
-    /// of the tier, then the row of each lower tier, then the row without a tier. Other events
-    /// use only the row without a tier.
-    pub fn row_for(&self, event: Event, tier: Option<Tier>) -> Option<&Row> {
-        let find = |t: Option<Tier>| {
-            self.rows
-                .iter()
-                .find(|r| r.event == event && r.tier == t && !r.presets.is_empty())
-        };
-        let mut t = tier.filter(|_| event.is_bucket());
-        while let Some(x) = t {
-            if let Some(r) = find(Some(x)) {
-                return Some(r);
-            }
-            t = x.below();
+    /// Returns the row that `event` plays in the tier `tier`. See `resolve`.
+    pub fn row_for(&self, event: Event, tier: Option<Tier>) -> Option<RowRef<'_>> {
+        match self.resolve(event, tier) {
+            Resolved::Row(r) => Some(r),
+            _ => None,
         }
-        find(None)
+    }
+
+    /// Returns true when a row with `none` stops the fallback of the phrase bucket `event`.
+    pub fn is_dark(&self, event: Event, tier: Option<Tier>) -> bool {
+        matches!(self.resolve(event, tier), Resolved::Dark)
+    }
+
+    /// Finds the row of an event in the fallback tree. A phrase bucket tries its own node, then
+    /// its family node, then `Any`. In each node, it tries the tier, then Groove, then the row
+    /// without a tier. Without a tier, it tries only the rows without a tier. The first row that
+    /// it finds wins. An `add` row also takes the row that the search finds after it. A `none`
+    /// row stops the search. Other events use only their own row without a tier.
+    fn resolve(&self, event: Event, tier: Option<Tier>) -> Resolved<'_> {
+        let bucket = event.is_bucket();
+        let nodes = [Some(event), event.family(), bucket.then_some(Event::Any)];
+        let tier = tier.filter(|_| bucket);
+        let tiers = [
+            tier,
+            tier.filter(|&t| t != Tier::Groove).map(|_| Tier::Groove),
+            None,
+        ];
+        let mut chain = [None; MAX_CHAIN];
+        let mut n = 0;
+        let mut dark = false;
+        'search: for node in nodes.into_iter().flatten() {
+            let mut tried = [None::<Option<Tier>>; 3];
+            for (k, &t) in tiers.iter().enumerate() {
+                // A tier of `None` in the list is the row without a tier. Skip a repeat.
+                if (k == 1 && t.is_none()) || (k == 2 && tier.is_none()) || tried.contains(&Some(t))
+                {
+                    continue;
+                }
+                tried[k] = Some(t);
+                let Some(r) = self.rows.iter().find(|r| r.event == node && r.tier == t) else {
+                    continue;
+                };
+                if r.none {
+                    dark = n == 0;
+                    break 'search;
+                }
+                if r.presets.is_empty() {
+                    continue;
+                }
+                chain[n] = Some(r);
+                n += 1;
+                if !(bucket && r.add) || n == MAX_CHAIN {
+                    break 'search;
+                }
+            }
+        }
+        if n == 0 {
+            return if dark {
+                Resolved::Dark
+            } else {
+                Resolved::Missing
+            };
+        }
+        let leaf = chain[0].unwrap_or(&self.rows[0]);
+        chain[..n].reverse();
+        Resolved::Row(RowRef {
+            event,
+            tier: leaf.tier,
+            advance: leaf.advance,
+            order: leaf.order,
+            gate: leaf.gate,
+            decay: leaf.decay,
+            chain,
+        })
     }
 
     /// Returns the preset of a note: the 0-based index, or `EXTRA_BASE` and up for an extra note.
@@ -388,6 +555,9 @@ pub struct SceneStatus {
     pub row: Option<Event>,
     /// The tier of the row of the current scene. `None` for a row without a tier.
     pub tier: Option<Tier>,
+    /// The node of the row of the current scene when it is not `row`: a family or `Any`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub src: Option<Event>,
     /// The position in the presets of the row that is on now.
     pub step: Option<u8>,
     /// The position of the next preset. `None` for a random order.
@@ -709,7 +879,7 @@ impl Scenes {
                 ..SceneStatus::default()
             };
         };
-        let len = row.presets.len() as u8;
+        let len = row.len();
         let c = self.cursors[index(e)];
         let next = match row.order {
             Order::Random => None,
@@ -719,6 +889,7 @@ impl Scenes {
         SceneStatus {
             row: Some(e),
             tier: row.tier,
+            src: Some(row.node()).filter(|&n| n != e),
             step: Some(self.current_step.min(len - 1)),
             next,
             bars_left: (row.advance > 0).then(|| row.advance.saturating_sub(c.bars)),
@@ -740,8 +911,27 @@ impl Scenes {
         self.count(e);
         if e.is_bucket() {
             self.latched_tier = self.input_tier;
+            if cfg.enabled && cfg.is_dark(e, self.tier()) {
+                self.go_dark(out);
+                return;
+            }
         }
         self.fire(cfg, e, now_ms, out);
+    }
+
+    /// Ends the held note and the hold of the current scene. A `none` row calls it.
+    fn go_dark(&mut self, out: &mut impl FnMut(Out)) {
+        if let Some((ch, note)) = self.held.take() {
+            out(Out::NoteOff { ch, note });
+        }
+        if let Some(e) = self.current.take() {
+            let c = &mut self.cursors[index(e)];
+            if let Some((_, ch, note)) = c.hold.take() {
+                out(Out::NoteOff { ch, note });
+            }
+            c.pending = false;
+            c.pending_step = false;
+        }
     }
 
     /// Fires the current preset of a row, and moves the row to its next preset.
@@ -762,7 +952,7 @@ impl Scenes {
         let Some(row) = cfg.row_for(e, self.tier()) else {
             return;
         };
-        let len = row.presets.len() as u8;
+        let len = row.len();
         let c = &mut self.cursors[index(e)];
         let step = c.pos % len;
         c.bars = 0;
@@ -770,7 +960,7 @@ impl Scenes {
         if row.advance == 0 {
             advance(c, row.order, len, &mut self.rng);
         }
-        self.send(cfg, row, step, now_ms, !e.is_overlay(), out);
+        self.send(cfg, &row, step, now_ms, !e.is_overlay(), out);
         if !e.is_overlay() {
             self.current = Some(e);
             self.current_step = step;
@@ -786,7 +976,7 @@ impl Scenes {
             .filter_map(|&e| cfg.row_for(e, tier))
             .filter(|r| r.advance > 0)
         {
-            let len = row.presets.len() as u8;
+            let len = row.len();
             let c = &mut self.cursors[index(row.event)];
             // The bar of the trigger itself does not count.
             if c.fired_ms != 0 && now_ms.saturating_sub(c.fired_ms) < half_beat {
@@ -806,7 +996,7 @@ impl Scenes {
             let step = c.pos % len;
             if self.current == Some(row.event) {
                 self.current_step = step;
-                self.send(cfg, row, step, now_ms, true, out);
+                self.send(cfg, &row, step, now_ms, true, out);
             }
         }
     }
@@ -814,7 +1004,7 @@ impl Scenes {
     fn send(
         &mut self,
         cfg: &ScenesConfig,
-        row: &Row,
+        row: &RowRef<'_>,
         step: u8,
         now_ms: u64,
         scene: bool,
@@ -824,9 +1014,9 @@ impl Scenes {
         if self.fired.len() >= FIRED_MAX {
             self.fired.remove(0);
         }
-        self.fired.push((row.event, row.presets[usize::from(step)]));
+        self.fired.push((row.event, row.preset(step)));
         let ch = cfg.channel;
-        let note = cfg.note(row.presets[usize::from(step)]);
+        let note = cfg.note(row.preset(step));
         // With one preset at a time, the new note on replaces the old note on the controller.
         // The controller can drop a note on that comes right after a note off. Thus the old note
         // gets a release and no note off.
@@ -863,7 +1053,7 @@ impl Scenes {
             out(end(p.0, p.1));
         }
         out(Out::NoteOn { ch, note, vel: 127 });
-        let hold = row.holds.get(usize::from(step)).copied().unwrap_or(0.0);
+        let hold = row.hold(step);
         if hold > 0.0 {
             let end = now_ms + (hold * self.ms_per_beat).max(1.0) as u64;
             self.cursors[index(row.event)].hold = Some((end, ch, note));
@@ -943,7 +1133,7 @@ impl Scenes {
                     .filter(|r| step && r.advance > 0)
                 {
                     let c = &mut self.cursors[i];
-                    advance(c, row.order, row.presets.len() as u8, &mut self.rng);
+                    advance(c, row.order, row.len(), &mut self.rng);
                 }
                 self.fire_now(cfg, e, now_ms, out);
             }
@@ -1059,6 +1249,8 @@ mod tests {
             gate: Gate::Pulse,
             decay: Decay::default(),
             holds: Vec::new(),
+            add: false,
+            none: false,
         }
     }
 
@@ -2096,13 +2288,21 @@ mod tests {
     }
 
     #[test]
-    fn missing_tier_falls_back_to_the_lower_tier_then_to_no_tier() {
+    fn missing_tier_falls_back_to_groove_then_to_no_tier() {
+        let c = cfg(vec![
+            row(Event::Drop, &[1]),
+            tier_row(Event::Drop, Tier::Calm, &[2]),
+            tier_row(Event::Drop, Tier::Groove, &[3]),
+        ]);
+        let mut s = Scenes::default();
+        assert_eq!(fire_at(&mut s, &c, Some(Tier::Peak), 0, 8), [3]);
         let c = cfg(vec![
             row(Event::Drop, &[1]),
             tier_row(Event::Drop, Tier::Calm, &[2]),
         ]);
         let mut s = Scenes::default();
-        assert_eq!(fire_at(&mut s, &c, Some(Tier::Groove), 0, 8), [2]);
+        // Groove does not take the row of Calm.
+        assert_eq!(fire_at(&mut s, &c, Some(Tier::Groove), 0, 8), [1]);
         let c = cfg(vec![row(Event::Drop, &[1])]);
         let mut s = Scenes::default();
         assert_eq!(fire_at(&mut s, &c, Some(Tier::Peak), 0, 8), [1]);
@@ -2246,5 +2446,139 @@ mod tests {
             serde_json::to_string(&c).unwrap()
         );
         assert!(json.len() < 8192, "{} bytes", json.len());
+    }
+    fn add_row(event: Event, tier: Option<Tier>, presets: &[u8]) -> Row {
+        Row {
+            tier,
+            add: true,
+            ..row(event, presets)
+        }
+    }
+
+    fn none_row(event: Event, tier: Option<Tier>) -> Row {
+        Row {
+            tier,
+            none: true,
+            ..row(event, &[])
+        }
+    }
+
+    fn presets_of(c: &ScenesConfig, e: Event, t: Option<Tier>) -> Vec<u8> {
+        c.row_for(e, t)
+            .map_or(Vec::new(), |r| (0..r.len()).map(|i| r.preset(i)).collect())
+    }
+
+    #[test]
+    fn families_group_the_buckets() {
+        assert_eq!(Event::Intro.family(), Some(Event::Low));
+        assert_eq!(Event::Break.family(), Some(Event::Low));
+        assert_eq!(Event::Outro.family(), Some(Event::Low));
+        assert_eq!(Event::Groove.family(), Some(Event::Body));
+        assert_eq!(Event::Build.family(), Some(Event::High));
+        assert_eq!(Event::Drop.family(), Some(Event::High));
+        assert_eq!(Event::Beat.family(), None);
+        assert!(!Event::ALL.contains(&Event::High));
+    }
+
+    #[test]
+    fn a_phrase_falls_back_to_its_family_then_to_any_phrase() {
+        let c = cfg(vec![
+            tier_row(Event::High, Tier::Peak, &[4]),
+            row(Event::Any, &[0]),
+        ]);
+        assert_eq!(presets_of(&c, Event::Build, Some(Tier::Peak)), [4]);
+        assert_eq!(
+            c.row_for(Event::Build, Some(Tier::Peak)).unwrap().node(),
+            Event::High
+        );
+        assert_eq!(presets_of(&c, Event::Intro, Some(Tier::Peak)), [0]);
+        assert_eq!(presets_of(&c, Event::Intro, None), [0]);
+        // The phrase wins over the tier: Drop at Every tier comes before High at Peak.
+        let c = cfg(vec![
+            tier_row(Event::High, Tier::Peak, &[4]),
+            row(Event::Drop, &[1]),
+        ]);
+        assert_eq!(presets_of(&c, Event::Drop, Some(Tier::Peak)), [1]);
+    }
+
+    #[test]
+    fn an_add_row_plays_the_parent_row_and_its_own_presets() {
+        let mut leaf = add_row(Event::Drop, Some(Tier::Peak), &[6]);
+        leaf.gate = Gate::Hold;
+        leaf.holds = vec![2.0];
+        let c = cfg(vec![
+            leaf,
+            add_row(Event::High, None, &[4]),
+            row(Event::Any, &[0, 1]),
+        ]);
+        let r = c.row_for(Event::Drop, Some(Tier::Peak)).unwrap();
+        assert_eq!(presets_of(&c, Event::Drop, Some(Tier::Peak)), [0, 1, 4, 6]);
+        assert_eq!(r.gate, Gate::Hold);
+        assert_eq!(r.hold(3), 2.0);
+        assert_eq!(r.hold(0), 0.0);
+        assert_eq!(r.tier, Some(Tier::Peak));
+        // An add row without a parent plays its own presets.
+        let c = cfg(vec![add_row(Event::Drop, None, &[6])]);
+        assert_eq!(presets_of(&c, Event::Drop, Some(Tier::Calm)), [6]);
+    }
+
+    #[test]
+    fn a_none_row_stops_the_fallback() {
+        let c = cfg(vec![none_row(Event::Break, None), row(Event::Low, &[2])]);
+        assert!(c.row_for(Event::Break, Some(Tier::Groove)).is_none());
+        assert!(c.is_dark(Event::Break, Some(Tier::Groove)));
+        assert_eq!(presets_of(&c, Event::Intro, Some(Tier::Groove)), [2]);
+        assert!(!c.is_dark(Event::Intro, Some(Tier::Groove)));
+        // An add row on top of a none row has no parent.
+        let c = cfg(vec![
+            add_row(Event::Break, Some(Tier::Peak), &[7]),
+            none_row(Event::Break, None),
+        ]);
+        assert_eq!(presets_of(&c, Event::Break, Some(Tier::Peak)), [7]);
+    }
+
+    #[test]
+    fn a_none_row_ends_the_held_scene() {
+        let mut held = row(Event::Drop, &[5]);
+        held.gate = Gate::Hold;
+        let c = cfg(vec![held, none_row(Event::Break, None)]);
+        let mut s = Scenes::default();
+        assert_eq!(fire_at(&mut s, &c, None, 0, 8), [5]);
+        let mut out = Vec::new();
+        s.update(&c, 3000, &at(None, 1, 10), &mut |o| out.push(o));
+        assert!(out.contains(&Out::NoteOff { ch: 9, note: 5 }), "{out:?}");
+        assert_eq!(s.status(&c).row, None);
+    }
+
+    #[test]
+    fn the_status_names_the_node_of_the_row() {
+        let c = cfg(vec![tier_row(Event::High, Tier::Peak, &[4])]);
+        let mut s = Scenes::default();
+        assert_eq!(fire_at(&mut s, &c, Some(Tier::Peak), 0, 8), [4]);
+        let st = s.status(&c);
+        assert_eq!(st.row, Some(Event::Drop));
+        assert_eq!(st.src, Some(Event::High));
+        assert_eq!(st.tier, Some(Tier::Peak));
+    }
+
+    #[test]
+    fn sanitize_keeps_node_rows_and_empty_none_rows() {
+        let mut c: ScenesConfig = serde_json::from_str(
+            r#"{"rows":[
+              {"event":"high","tier":"peak","presets":[1],"add":true},
+              {"event":"break","none":true,"presets":[]},
+              {"event":"beat","presets":[2],"add":true,"none":true},
+              {"event":"any","presets":[]}
+            ]}"#,
+        )
+        .unwrap();
+        c.sanitize();
+        assert_eq!(c.rows.len(), 3);
+        assert!(c.rows[0].add);
+        assert!(c.rows[1].none && c.rows[1].presets.is_empty());
+        // Only a phrase or a node row can add or stop the fallback.
+        assert!(!c.rows[2].add && !c.rows[2].none);
+        let j = serde_json::to_string(&c.rows[2]).unwrap();
+        assert!(!j.contains("add") && !j.contains("none"));
     }
 }
