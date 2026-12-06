@@ -776,7 +776,10 @@ function toast(text, undo) {
 }
 /** Shows a note that is not an error for 4 s. */
 function note(text) {
-  note(text);
+  const t = $('toast');
+  t.replaceChildren(text);
+  t.classList.add('info');
+  clearTimeout(toastTimer);
   toastTimer = setTimeout(() => $('toast').replaceChildren(), 4000);
 }
 
@@ -1577,7 +1580,10 @@ function sceneUndo(text, f) {
   const before = JSON.stringify(scenes);
   f();
   toast(text, () => {
+    // The undo does not change who drives the lights.
+    const on = scenes.enabled;
     scenes = JSON.parse(before);
+    scenes.enabled = on;
     for (const k of Object.keys(sceneDraft)) delete sceneDraft[k];
     sceneSave();
   });
@@ -1595,8 +1601,13 @@ function sceneEdit(key, f) {
   if (r.presets.length > max) toast('A row of one tier holds at most ' + max + ' presets.');
   r.presets = r.presets.slice(0, max);
   r.holds = alignHolds(r).holds.slice(0, max);
-  const keep = r.presets.length || r.none;
-  if (keep && !scenes.rows.includes(r)) { scenes.rows.push(r); delete sceneDraft[key]; }
+  const keep = r.presets.length || r.none, stored = scenes.rows.includes(r);
+  // A rule that loses its last preset keeps its mode for the next preset. Inherit clears it.
+  if (!keep && stored && isTree(keySplit(key)[0])) {
+    if (r.inherit) delete modePick[key]; else modePick[key] = r.add ? 'add' : 'replace';
+  }
+  delete r.inherit;
+  if (keep && !stored) { scenes.rows.push(r); delete sceneDraft[key]; }
   if (!keep) { scenes.rows = scenes.rows.filter((x) => x !== r); sceneDraft[key] = r; }
   sceneSave();
 }
@@ -2251,7 +2262,7 @@ function renderRuleEditor() {
       if (v === mode) return;
       if (v === 'inherit') {
         delete modePick[key];
-        if (has) sceneUndo('The rule of ' + fromName(key) + ' is gone', () => sceneEdit(key, (x) => { x.presets = []; x.holds = []; x.none = false; x.add = false; }));
+        if (has) sceneUndo('The rule of ' + fromName(key) + ' is gone', () => sceneEdit(key, (x) => { x.presets = []; x.holds = []; x.none = false; x.add = false; x.inherit = true; }));
         else renderScenes();
         return;
       }
@@ -2616,8 +2627,8 @@ function sceneDrop(src, target, e) {
     // Reorder: put the chip before the chip under the pointer, or at the end.
     const under = document.elementFromPoint(e.clientX, e.clientY);
     let chip = under && under.closest('.chip');
-    if (chip && !target.contains(chip)) chip = null;
-    const chips = [...target.querySelectorAll('.chip')];
+    if (chip && (!target.contains(chip) || chip.closest('.inh'))) chip = null;
+    const chips = [...target.querySelectorAll('.chip')].filter((c) => !c.closest('.inh'));
     sceneEdit(to, (r) => {
       if (!copy) rowRemove(r, src.pos);
       let at = chip ? chips.indexOf(chip) : r.presets.length;
@@ -2877,7 +2888,7 @@ function renderLights() {
     (v) => showEdit(() => { show.idle = v === '' ? null : +v; })),
   ...(idle !== null && idle < scenes.count ? [sceneChip(idle, true)] : []),
   h('span', 'hint', withLook.length > 1 ? 'The look that plays when no scene plays. Only a preset with a box look can be the idle look.'
-    : 'No preset has a box look yet. Select a preset in Lights › Console scenes, then + Box look.'), withLook.length > 1 ? null : goLink('lights', 'Go to Lights'));
+    : 'No preset has a box look yet. Select a preset in Lights › Console scenes, then + Box look.'), ...(withLook.length > 1 ? [] : [goLink('lights', 'Go to Lights')]));
   set('stsum', '· ' + plural(show.fixtures.length, 'light', 'lights') + ' · ' + plural(show.groups.length, 'group', 'groups')
     + ' · idle look: ' + (idle === null ? 'none' : (idle + 1) + (scenes.labels[idle] ? ' ' + scenes.labels[idle] : '')));
   layerKey = '';
@@ -3943,13 +3954,15 @@ function renderLive(s) {
   $('ltblack').classList.toggle('on', !!(s.dmx && s.dmx.blackout));
 }
 const lvBlack = (on) => send({ type: 'dmx_blackout', on });
+let lvPtr = false;
 for (const b of [$('lvb'), $('ltblack')]) {
-  b.addEventListener('pointerdown', (e) => { navigator.vibrate?.(30); lvDown = true; b.setPointerCapture(e.pointerId); lvBlack(true); });
-  for (const t of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(t, () => { if (lvDown) { lvDown = false; lvBlack(false); } });
+  // The pointer events release only a blackout that a pointer holds. Key B holds its own.
+  b.addEventListener('pointerdown', (e) => { navigator.vibrate?.(30); lvDown = lvPtr = true; b.setPointerCapture(e.pointerId); lvBlack(true); });
+  for (const t of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(t, () => { if (lvDown && lvPtr) { lvDown = lvPtr = false; lvBlack(false); } });
   b.addEventListener('contextmenu', (e) => e.preventDefault());
 }
 // Only the page that holds the blackout releases it. The flag is global on the host.
-const lvRelease = () => { if (lvDown) { lvDown = false; lvBlack(false); } };
+const lvRelease = () => { if (lvDown) { lvDown = lvPtr = false; lvBlack(false); } };
 /** Ends the blackout and the strobe that this page holds. */
 function releaseHolds() {
   lvRelease();
