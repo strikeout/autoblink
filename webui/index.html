@@ -14,9 +14,10 @@
 -->
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
-:root{--bg:#0a0a0f;--panel:#12121c;--border:#1e1e32;--text:#e0e0e0;--muted:#9a9ab0;--dim:#6e6e84;--accent:#00e0ff;--play:#00ff88;--flash:#ffd000;--danger:#ff4d4d;--warn:#ffaa00}
+:root{--bg:#0a0a0f;--panel:#12121c;--border:#1e1e32;--text:#e0e0e0;--muted:#9a9ab0;--dim:#8a8aa0;--accent:#00e0ff;--play:#00ff88;--flash:#ffd000;--danger:#ff4d4d;--warn:#ffaa00}
 body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:var(--bg);color:var(--text);min-height:100vh;font-size:13px}
 .mono,.log,.num{font-family:'SF Mono',Menlo,Monaco,'Cascadia Mono',monospace}
+#top{position:sticky;top:0;z-index:5}
 header{background:#151524;padding:10px 16px;border-bottom:1px solid var(--border);display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center}
 header h1{font-size:15px;color:var(--accent)}
 header .kv{color:var(--muted)}
@@ -24,16 +25,20 @@ header .kv b{color:var(--text);font-weight:500}
 footer{padding:4px 16px 12px;text-align:center;font-size:11px;color:var(--dim)}
 .dot{width:9px;height:9px;border-radius:50%;background:var(--danger);display:inline-block;margin-right:6px}
 .dot.on{background:var(--play)}
-#state.play{color:var(--play)}#state.stop{color:var(--danger)}
+#state.play{color:var(--play)}#state.stop{color:var(--muted)}
 #toast{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:20;display:flex;gap:12px;align-items:center;max-width:92vw;padding:10px 14px;border:1px solid var(--danger);border-radius:8px;background:#2a1418;color:#fff;font-weight:600}
 #toast:empty{display:none}
 #toast.info{border-color:var(--accent);background:#14202a}
 #toast button{padding:6px 14px}
+#toast .x{padding:6px 10px}
+body.lv #toast{top:16px;bottom:auto}
 #offbar{display:none;position:fixed;top:0;left:0;right:0;z-index:21;padding:6px 16px;background:var(--danger);color:#000;font-weight:700;text-align:center}
 body.offline #offbar{display:block}
-body.offline main,body.offline .live{filter:grayscale(1) brightness(.5)}
+body.offline main,body.offline .live,body.offline #lvs{filter:grayscale(1) brightness(.5)}
+body.lv.offline #lvs{padding-top:44px}
 main{padding:12px;display:grid;gap:12px;grid-template-columns:2fr 1fr;max-width:1600px;margin:0 auto}
 @media(max-width:900px){main{grid-template-columns:1fr}}
+@media(max-width:700px){header .kv:not(:nth-of-type(1)){display:none}header{padding:8px 10px;gap:6px 10px}#modes{margin-left:0;width:100%;overflow-x:auto}#modes a{padding:8px 10px}}
 .panel{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:14px;min-width:0}
 .panel h2{font-size:11px;text-transform:uppercase;letter-spacing:1.4px;color:var(--muted);margin-bottom:10px;display:flex;justify-content:space-between;align-items:center}
 .wide{grid-column:1/-1}
@@ -88,7 +93,7 @@ details.panel>summary h2 .kv{margin-left:auto}
 .deck .top{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
 .deck .name{font-weight:600}
 .deck .bpm{color:var(--accent);font-variant-numeric:tabular-nums}
-.deck .tag{font-size:10px;font-weight:700;padding:1px 5px;border-radius:3px;background:#222236;color:var(--muted)}
+.deck .tag{font-size:11px;font-weight:700;padding:1px 5px;border-radius:3px;background:#222236;color:var(--muted)}
 .deck .tag.m{background:var(--flash);color:#000}.deck .tag.vm{background:var(--accent);color:#000}
 .deck .tag.air{color:var(--play)}.deck .tag.sync{color:var(--accent)}
 .deck .ps{color:var(--muted);margin-left:auto}
@@ -107,7 +112,7 @@ details.panel>summary h2 .kv{margin-left:auto}
 /* mixer: one channel strip next to its deck, with knobs */
 .ch{display:flex;flex-direction:column;align-items:center;gap:2px;background:#0d0d16;border:1px solid var(--border);border-radius:8px;padding:6px 4px;width:62px}
 .ch .chn{font-weight:600;font-size:11px;margin-bottom:2px}
-.knob{display:flex;flex-direction:column;align-items:center;font-size:10px;color:var(--muted);line-height:1.1}
+.knob{display:flex;flex-direction:column;align-items:center;font-size:11px;color:var(--muted);line-height:1.1}
 .knob svg{width:38px;height:38px;display:block}
 .knob .trk{stroke:#2a2a40;stroke-width:4;fill:none;stroke-linecap:round}
 .knob .val{stroke-width:4;fill:none;stroke-linecap:round}
@@ -115,7 +120,7 @@ details.panel>summary h2 .kv{margin-left:auto}
 .knob b{color:var(--text);font-weight:500}
 .knob.kill b{color:var(--danger);font-weight:700}
 .knob.unk{opacity:.35}
-.fdr{display:flex;flex-direction:column;align-items:center;gap:2px;font-size:10px;margin-top:4px}
+.fdr{display:flex;flex-direction:column;align-items:center;gap:2px;font-size:11px;margin-top:4px}
 .fdr .track{position:relative;width:8px;height:56px;background:#1c1c2c;border-radius:4px;overflow:hidden}
 .fdr .track i{position:absolute;left:0;right:0;bottom:0;background:var(--play)}
 .fdr.unk{opacity:.35}
@@ -124,7 +129,7 @@ details.panel>summary h2 .kv{margin-left:auto}
 .hist{display:flex;flex-wrap:wrap;gap:0 24px;margin-top:10px}
 .hist>div{min-width:72px}
 #hoscc{flex:1 1 160px;min-width:0}
-.hist h3{font-size:10px;font-weight:500;text-transform:uppercase;letter-spacing:1.2px;color:var(--dim);margin-bottom:2px}
+.hist h3{font-size:11px;font-weight:500;text-transform:uppercase;letter-spacing:1.2px;color:var(--dim);margin-bottom:2px}
 .hist ol{list-style:none}
 .hist li{height:1.4em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .hist .note li{color:var(--flash);font-weight:700}.hist .cc li{color:var(--accent)}.hist .osc li{color:var(--play)}.hist .dmx li{color:var(--warn)}
@@ -136,13 +141,19 @@ details.panel>summary h2 .kv{margin-left:auto}
 /* settings */
 .sgrid{columns:250px;column-gap:28px}
 .group{break-inside:avoid;margin-bottom:8px}
-.section{font-size:10px;text-transform:uppercase;letter-spacing:1.2px;color:var(--dim);margin:2px 0 3px;display:flex;align-items:center;gap:8px}
-.section button{font-size:10px;padding:0 6px;letter-spacing:0;text-transform:none}
+.section{font-size:11px;text-transform:uppercase;letter-spacing:1.2px;color:var(--dim);margin:2px 0 3px;display:flex;align-items:center;gap:8px}
+.section button{font-size:11px;padding:0 6px;letter-spacing:0;text-transform:none}
 .set{display:flex;align-items:center;gap:4px;padding:1px 0;font-size:12px}
 .set label{flex:1;color:var(--muted)}
 .set .val{color:var(--text);text-align:right}
 button{background:#1c1c2c;color:var(--text);border:1px solid var(--border);border-radius:5px;padding:1px 7px;font:inherit;cursor:pointer}
 button:hover{border-color:var(--accent)}
+button:disabled{opacity:.4;cursor:not-allowed}
+button:disabled:hover{border-color:var(--border)}
+button.danger{border-color:var(--danger);color:var(--danger)}
+.go{color:var(--accent);margin-left:6px}
+.warnline{color:var(--warn);font-size:12px;margin-bottom:8px}
+.warnline a{color:var(--accent)}
 button.val{min-width:44px}
 button.sw{min-width:22px;padding:1px 4px}
 .set.off label,.set.off input{opacity:.45}
@@ -158,13 +169,13 @@ input.num.text{width:150px;text-align:left}
 /* DMX scenes */
 .scfg{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center;color:var(--muted);margin-bottom:12px}
 .scfg label{display:flex;gap:6px;align-items:center}
-.scfg .hint{color:var(--dim);font-size:11px;margin-left:auto}
+.scfg .hint{color:var(--muted);font-size:12px;margin-left:auto}
 #p-scenes>.hint{color:var(--muted);font-size:12px;margin-bottom:8px}
 #drvnote{color:var(--muted);font-size:12px}
 #p-scenes select{background:#1c1c2c;color:var(--text);border:1px solid var(--border);border-radius:5px;padding:1px 4px;font:inherit;font-size:12px}
 .scfg input.num{width:52px}
 /* DMX live strip */
-.live{position:sticky;top:0;z-index:5;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;padding:8px 16px;background:#151524;border-bottom:1px solid var(--border)}
+.live{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;padding:8px 16px;background:#151524;border-bottom:1px solid var(--border)}
 #boxlink{color:var(--accent)}
 .live .fader{display:flex;align-items:center;gap:10px;flex:1 1 220px;max-width:420px}
 .live .fader b{font-size:11px;letter-spacing:1.4px;color:var(--muted);font-weight:700}
@@ -172,7 +183,11 @@ input.num.text{width:150px;text-align:left}
 .live .fader .num{min-width:3.2em;text-align:right}
 .live .big{min-width:96px;height:44px;border-radius:8px;border:1px solid var(--border);background:#1b1b2e;color:var(--text);font-weight:700;letter-spacing:1px;font-size:14px;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 .live .big.on{background:var(--danger);border-color:var(--danger);color:#fff}
-.live .now{display:flex;flex-wrap:wrap;gap:6px;align-items:center;color:var(--muted);font-size:11px}
+.live .big.black{border-color:var(--danger);color:var(--danger)}
+.live .big.black.on{color:#000}
+.live .now .x{font-style:normal;margin-left:4px;color:var(--muted)}
+.live .now{display:flex;flex-wrap:wrap;gap:6px;align-items:center;color:var(--muted);font-size:12px}
+@media(max-width:700px){.live{padding:6px 10px;gap:6px 8px}.live .fader{flex-basis:100%;max-width:none}.live .big{min-width:0;flex:1;height:40px;font-size:13px}.live .now{display:none}}
 .live .now .chip{cursor:pointer}
 /* look editor */
 #lookedit select,#p-dmx select{background:#1c1c2c;color:var(--text);border:1px solid var(--border);border-radius:5px;padding:1px 4px;font:inherit;font-size:12px}
@@ -181,15 +196,14 @@ input.num.text{width:150px;text-align:left}
 .editor h3 .seg{margin-left:auto}
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px}
 .card{background:#10101a;border:1px solid var(--border);border-radius:8px;padding:10px;display:flex;flex-direction:column;gap:8px;color:var(--muted);min-width:0}
-.card.off{opacity:.45}
+.card.off .offt{opacity:.5}
 .card .t{display:flex;justify-content:space-between;align-items:center;font-weight:700;font-size:12px;color:var(--text)}
 .card .sws{display:flex;gap:5px;flex-wrap:wrap;align-items:center}
 .card label{display:flex;gap:6px;align-items:center}
 .card input[type=range]{flex:1;min-width:0}
 .card .pills{display:flex;flex-wrap:wrap;gap:4px}
 .card .par{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center}
-.pill{padding:1px 9px;border-radius:10px;background:#2a2a3a;font-size:11px;color:var(--muted)}
-.pill.on{background:var(--accent);color:#000;border-color:var(--accent)}
+.pill{padding:1px 9px;border-radius:10px;background:#2a2a3a;font-size:12px;color:var(--muted)}
 .swt{width:20px;height:20px;min-width:0;padding:0;border-radius:50%}
 .swt.on{outline:2px solid var(--text);outline-offset:1px}
 .card input[type=color]{width:28px;height:22px;padding:0;border:1px solid var(--border);border-radius:4px;background:none}
@@ -197,7 +211,7 @@ input.num.text{width:150px;text-align:left}
 /* lights setup */
 #p-dmx>summary h2 .sum{text-transform:none;letter-spacing:0;color:var(--dim);font-size:12px}
 #p-dmx .cardrow{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;align-items:flex-start}
-#p-dmx .fxc{display:flex;flex-direction:column;gap:6px;padding:8px 10px;border-radius:8px;background:#10101a;border:1px solid var(--border);color:var(--muted);font-size:11px}
+#p-dmx .fxc{min-width:230px;display:flex;flex-direction:column;gap:6px;padding:8px 10px;border-radius:8px;background:#10101a;border:1px solid var(--border);color:var(--muted);font-size:11px}
 #p-dmx .oflbox{display:flex;flex-direction:column;gap:6px;margin-bottom:12px;padding:8px 10px;border-radius:8px;background:#10101a;border:1px solid var(--border);color:var(--muted);font-size:11px}
 #p-dmx .oflbox[hidden],#p-dmx .ofldet[hidden]{display:none}
 #p-dmx .oflbox .line,#p-dmx .ofldet .line{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center}
@@ -207,7 +221,6 @@ input.num.text{width:150px;text-align:left}
 #p-dmx .oflres button:hover{background:#1c1c2a}
 #p-dmx .ofldet{display:flex;flex-direction:column;gap:6px}
 #p-dmx .ofldet .chs{color:var(--text);word-break:break-word}
-#p-dmx button:disabled{opacity:.4;cursor:default}
 #p-dmx .fxc.bad{border-color:var(--danger)}
 #p-dmx .fxc .line{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center}
 #p-dmx .fxc .rng.bad{color:var(--danger);font-weight:700}
@@ -218,8 +231,11 @@ input.num.text{width:150px;text-align:left}
 #p-dmx .posrow label{display:flex;gap:6px;align-items:center}
 #p-dmx .posrow input[type=range]{width:150px}
 #p-dmx .posrow b{color:var(--text);font-weight:600}
-#p-dmx .hint{color:var(--dim);font-size:11px}
-#p-dmx .section button,#p-dmx .section select{margin-left:6px}
+#p-dmx .hint{color:var(--muted);font-size:12px}
+#p-dmx .section button,#p-dmx .section select{margin-left:6px;font-size:13px;padding:3px 10px}
+#p-dmx .seg.tg{flex-wrap:wrap}
+#p-dmx .deskl{display:inline-flex;gap:4px;align-items:center;color:var(--text);cursor:pointer}
+#p-dmx .section{margin-top:10px}
 /* autopilot */
 :root{--tc0:#ffaa44;--tc1:#00e0ff;--tc2:#ff3d7f}
 #p-rules>summary h2 .sum{text-transform:none;letter-spacing:0;color:var(--dim);font-size:12px;font-weight:400}
@@ -228,40 +244,63 @@ input.num.text{width:150px;text-align:left}
 @media (max-width:1100px){.rulewrap{grid-template-columns:minmax(0,1fr)}.rulewrap .ruled{position:static;max-height:none}}
 .rules{display:grid;grid-template-columns:96px repeat(var(--cols),minmax(0,1fr));gap:6px}
 .rules .th{font-size:11px;font-weight:700;letter-spacing:1.5px;text-transform:uppercase;color:var(--tc,var(--muted));border-bottom:2px solid var(--tc,var(--border));padding:2px 6px 4px;display:flex;gap:6px;align-items:center}
-.rules .th small{letter-spacing:0;text-transform:none;color:var(--dim);font-size:10px;font-weight:400}
-.rules .th input[type=color]{width:18px;height:14px;padding:0;border:0;background:none;margin-left:auto;cursor:pointer}
+.rules .th small{letter-spacing:0;text-transform:none;color:var(--dim);font-size:11px;font-weight:400}
 .rules .rh{font-size:12px;font-weight:600;align-self:center;color:var(--text)}
-.rules .rh small{display:block;font-weight:400;color:var(--dim);font-size:10px}
+.rules .rh small{display:block;font-weight:400;color:var(--dim);font-size:11px}
 .rules .rc{min-height:40px;background:#0d0d16;border:1px solid var(--border);border-radius:8px;padding:5px 6px;display:flex;flex-wrap:wrap;gap:4px;align-items:center;cursor:pointer;min-width:0}
 .rules .rc:hover{border-color:#3a3a5a}
-.rules .rc.sel{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
-.rules .rc.now{box-shadow:0 0 0 1px var(--play)}
-.rules .rc.none{cursor:default;color:var(--dim);justify-content:center}
+.rules .rc.mine{background:color-mix(in srgb,var(--tc,var(--accent)) 12%,#0d0d16);border-left:3px solid var(--tc,var(--accent))}
+.rules .rc.sel{border-color:var(--accent);outline:2px solid var(--accent);outline-offset:1px}
+.rules .rc.now{box-shadow:inset 0 -3px 0 var(--play)}
+.rules .step{min-width:18px;height:18px;padding:0 4px;border-radius:9px;border:1px solid var(--accent);color:var(--accent);font-size:11px;font-weight:700;display:inline-flex;align-items:center;justify-content:center}
+.step.win{background:var(--accent);color:#000}
+.rules .arrow{color:var(--muted);font-weight:700;font-size:14px}
+.rules .tierpick{grid-column:1/-1}
+.rules .rh.solo{padding-left:0}
 .rules .rc.target,.rules .topev.target{border-color:var(--accent);background:#10303a}
 .rules .rc.span{grid-column:2/-1;gap:8px}
-.rules .topev{display:inline-flex;gap:4px;align-items:center;padding:2px 6px;border:1px solid transparent;border-radius:6px;font-size:11px;color:var(--muted)}
+.rules .topev{display:inline-flex;gap:4px;align-items:center;padding:2px 6px;border:1px solid transparent;border-radius:6px;font-size:12px;color:var(--muted);cursor:pointer}
+.rules .topev.hit{animation:evhit .35s ease-out}
 .rules .topev.sel{border-color:var(--accent)}
-.rules .badge{background:var(--play);color:#000;font-size:9px;font-weight:700;padding:1px 4px;border-radius:3px}
-.rules .from,.ruled .from{color:var(--dim);font-size:10px}
+.badge{background:var(--play);color:#000;font-size:11px;font-weight:700;padding:1px 4px;border-radius:3px}
+.rules .from,.ruled .from{color:var(--muted);font-size:11px}
 .rules .rh.node{color:var(--accent);text-transform:uppercase;letter-spacing:1.5px;font-size:11px}
 .rules .rh.node small{text-transform:none;letter-spacing:0}
 .rules .rh.child{padding-left:14px;border-left:2px solid var(--border)}
 .rules .own,.rules .inh{display:inline-flex;flex-wrap:wrap;gap:4px}
 .rules .addm{font-weight:700;color:var(--play)}
-.rules .dark,#ruled .dark{font-size:10px;font-weight:700;letter-spacing:1px;text-transform:uppercase;border:1px solid var(--dim);color:var(--dim);border-radius:4px;padding:1px 5px}
-.inh{opacity:.45}
-.mvc{display:inline-flex;gap:4px;align-items:center;font-size:11px;border:1px dashed #3a3a5a;border-radius:10px;padding:1px 7px;color:var(--text);white-space:nowrap}
+.dark{font-size:11px;font-weight:700;letter-spacing:1px;text-transform:uppercase;border:1px dashed var(--muted);color:var(--muted);border-radius:4px;padding:1px 5px}
+.dark.own{border:1px solid var(--danger);color:var(--danger)}
+.inh .chip,.lg.inh{background:transparent;border-style:dashed}
+.lg{display:inline-block;width:22px;height:14px;border-radius:4px;vertical-align:middle;border:1px solid #0f5866}
+.lg.mine{background:color-mix(in srgb,var(--accent) 12%,#0d0d16);border-left:3px solid var(--accent)}
+.legend input[type=color]{width:26px;height:20px;padding:0;border:1px solid var(--border);border-radius:4px;background:none;vertical-align:middle;margin-left:4px}
+.mvc{display:inline-flex;gap:4px;align-items:center;font-size:11px;border:1px solid #4a4a6a;border-radius:10px;padding:1px 7px;color:var(--text);white-space:nowrap}
 .mvc b{font-weight:600}
 .mvc.hot{border-color:#ff3d5a;color:#ffb0bc}
+.mvc.inh{border-style:dashed;background:transparent}
 .mvc.live{border-style:solid;border-color:var(--play)}
 .ruled{background:#0d0d16;border:1px solid var(--border);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:10px;min-width:0}
 #ruled{display:flex;flex-direction:column;gap:10px}
-#ruled .rhead{display:flex;gap:8px;align-items:center;font-size:12px;letter-spacing:1px;text-transform:uppercase;color:var(--muted)}
+#ruled .rhead{display:flex;gap:8px;align-items:center;font-size:14px;color:var(--text)}
 #ruled .rhead button{margin-left:auto}
 #ruled .tier{padding:2px 8px;border-radius:4px;font-weight:700;font-size:11px;color:#000;background:var(--tc,var(--muted))}
 #ruled .banner{background:#0b2a33;border:1px solid #0f5866;border-radius:8px;padding:8px 10px;font-size:12px;color:var(--text)}
-#ruled .banner .btns{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}
-#ruled .lbl{font-size:10px;letter-spacing:1.5px;text-transform:uppercase;color:var(--muted)}
+#ruled .srcline{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+#ruled .srcline+.srcline{margin-top:6px}
+#ruled .srcline span{margin-right:auto}
+#ruled .help{color:var(--muted);font-size:12px;line-height:1.4}
+#ruled .ctl{flex-wrap:wrap;white-space:normal}
+.ruled .mtgt{grid-template-columns:1fr}
+.edpal{display:flex;flex-wrap:wrap;gap:4px}
+.pp{display:inline-flex;align-items:stretch}
+.pp .chip{border-radius:6px 0 0 6px;cursor:pointer}
+.pp .play{border-radius:0 6px 6px 0;border-left:0;padding:0 6px;font-size:10px;color:var(--muted)}
+.palbar{flex-basis:100%;display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;padding-top:8px;border-top:1px solid var(--border);color:var(--muted)}
+.palbar label{display:flex;gap:6px;align-items:center}
+.palbar input.name{width:120px;text-align:left}
+button.on{border-color:var(--accent);color:var(--accent)}
+.apdrop .lbl,#ruled .lbl{font-size:11px;font-weight:700;letter-spacing:1.5px;text-transform:uppercase;color:var(--muted)}
 #ruled .slots{grid-template-columns:minmax(0,1fr)}
 #ruled .slots .ev{display:none}
 #ruled .inhrow{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
@@ -274,10 +313,10 @@ input.num.text{width:150px;text-align:left}
 .tl .banner{background:#2a2410;border:1px solid #5a4a10;border-radius:8px;padding:6px 10px;font-size:12px;color:var(--text);margin-bottom:8px}
 .tlgrid{display:grid;grid-template-columns:96px minmax(0,1fr);row-gap:4px;margin-top:16px}
 .tlgrid .ln{font-size:11px;font-weight:600;color:var(--text);align-self:center}
-.tlgrid .ln small{display:block;font-weight:400;color:var(--dim);font-size:10px}
+.tlgrid .ln small{display:block;font-weight:400;color:var(--dim);font-size:11px}
 .tlane{position:relative;height:30px;min-width:0}
 .tlane.en{height:54px}
-.tlane.tr{height:16px}
+.tlane.tr{height:20px}
 .tlane.bx{height:36px}
 .tlane svg{position:absolute;inset:0;width:100%;height:100%}
 .tlane svg polygon{fill:color-mix(in srgb,var(--accent) 18%,transparent)}
@@ -286,39 +325,38 @@ input.num.text{width:150px;text-align:left}
 .blk.ph{background:color-mix(in srgb,var(--pc) 60%,#0d0d16);color:#fff;font-weight:600}
 .blk.ph.guess{background:repeating-linear-gradient(45deg,color-mix(in srgb,var(--pc) 50%,#0d0d16) 0 6px,color-mix(in srgb,var(--pc) 22%,#0d0d16) 6px 12px)}
 .blk.ph.nophrase{background:#1a1a28;color:var(--dim);font-weight:400}
-.blk.tr{background:color-mix(in srgb,var(--tc) 22%,transparent);border-top:2px solid var(--tc);color:var(--tc);font-size:9px;font-weight:700;letter-spacing:1px;text-transform:uppercase;padding:0 4px;border-radius:3px}
+.blk.tr{background:color-mix(in srgb,var(--tc) 22%,transparent);border-top:2px solid var(--tc);color:var(--tc);font-size:11px;font-weight:700;letter-spacing:1px;text-transform:uppercase;padding:0 4px;border-radius:3px}
+.blk.tr.fc{background:repeating-linear-gradient(45deg,color-mix(in srgb,var(--tc) 26%,transparent) 0 5px,transparent 5px 10px)}
+.blk.cs.inh{border-style:dashed}
 .blk.cs,.blk.bx{background:#10101a;border-color:#22223a}
 .blk.out{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
 .blk.past{opacity:.5}
 .blk .chip.mini{min-width:0}
 .tlover{grid-column:2;position:relative;pointer-events:none}
 .tlplay{position:absolute;top:-16px;bottom:0;width:2px;margin-left:-1px;background:var(--play);z-index:2}
-.tlplay span{position:absolute;top:0;left:-15px;background:var(--play);color:#000;font-size:9px;font-weight:700;padding:0 4px;border-radius:3px}
+.tlplay span{position:absolute;top:0;left:-17px;background:var(--play);color:#000;font-size:11px;font-weight:700;padding:0 4px;border-radius:3px}
 .tlfut{position:absolute;top:0;bottom:0;right:0;background:repeating-linear-gradient(45deg,#ffffff0c 0 6px,transparent 6px 12px)}
-.tl .hint{color:var(--dim);font-size:11px;margin-top:6px}
+.tl .hint{color:var(--muted);font-size:12px;margin-top:6px}
 .tlnext{margin-top:12px;font-size:12px;color:var(--muted)}
 .tlnext b{color:var(--text)}
 .tlstrip{position:relative;height:20px;margin-top:4px}
-.tlstrip .blk{font-size:10px;padding:0 4px}
-#p-auto .aphd{margin-left:auto;display:flex;gap:8px;text-transform:none;letter-spacing:0}
+.tlstrip .blk{font-size:11px;padding:0 4px}
 #drv button{min-height:44px;padding:0 18px;font-size:14px;font-weight:600}
 .drvbar{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;padding:2px 4px}
 .drvbar>b{font-size:11px;text-transform:uppercase;letter-spacing:1.4px;color:var(--muted);font-weight:600}
 #deskin{text-transform:none;letter-spacing:0;margin-left:8px}
 #set-dmx .section{display:none}
 #phonelink{font-size:12px;color:var(--accent)}
-#p-auto .lbl{font-size:10px;text-transform:uppercase;letter-spacing:1.3px;color:var(--muted);margin:10px 0 6px}
 #p-auto b{font-weight:500;color:var(--text)}
 .aplive{display:flex;flex-wrap:wrap;align-items:center;gap:10px 24px;background:#151524;border:1px solid var(--border);border-radius:10px;padding:10px 14px;color:var(--muted)}
 .aplive .nw{display:flex;flex-direction:column;gap:4px;min-width:0;align-self:flex-start}
-.aplive .nw>small,.lvcard small{font-size:9px;letter-spacing:1.5px;text-transform:uppercase;color:var(--dim)}
+.aplive .nw>small{font-size:11px;letter-spacing:1.5px;text-transform:uppercase;color:var(--muted)}
+.lvcard small{font-size:12px;letter-spacing:1.5px;text-transform:uppercase;color:var(--muted)}
 .aplive .nw>b{color:var(--text);font-size:15px}
 .nwe{display:flex;gap:8px;align-items:center}
 .nwc{display:flex;flex-wrap:wrap;gap:4px;align-items:center;min-height:20px}
 .nwc .from{color:var(--dim)}
 .nwbtn{margin-left:auto;display:flex;gap:10px;align-items:center}
-#nwblack{border-color:var(--danger);color:var(--danger);font-weight:700;letter-spacing:1px;padding:8px 14px;touch-action:none;user-select:none;-webkit-user-select:none}
-#nwblack.on{background:var(--danger);color:#000}
 .lvcard{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px 14px;background:#151524;border:1px solid var(--border);border-radius:12px;padding:12px}
 .lvcard>div{display:flex;flex-direction:column;gap:4px;min-width:0}
 .lvcard>div>b{font-size:20px;color:var(--text)}
@@ -326,37 +364,24 @@ input.num.text{width:150px;text-align:left}
 .lvcard .apmeter{width:100%;margin-top:4px}
 #lvtier{color:var(--tc,var(--text))}
 #apform:empty{display:none}
-.aplive .on{color:var(--play);font-weight:700;letter-spacing:1px}
 .aplive .tier{padding:3px 10px;border-radius:20px;font-weight:700;font-size:12px;color:var(--tc);background:color-mix(in srgb,var(--tc) 18%,transparent)}
 .aplive .next{margin-left:auto;color:var(--flash)}
 .apmeter{position:relative;width:170px;height:10px;border-radius:5px;background:linear-gradient(90deg,var(--tc0),var(--tc1) 55%,var(--tc2))}
 .apmeter i{position:absolute;top:-4px;width:3px;height:18px;background:#fff;border-radius:2px;transform:translateX(-50%)}
-.apmeter small{position:absolute;top:13px;left:0;font-size:9px;color:var(--dim);white-space:nowrap}
+.apmeter small{position:absolute;top:13px;left:0;font-size:11px;color:var(--dim);white-space:nowrap}
 .apmeter small+small{left:auto;right:0}
-.apcols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
-@media(max-width:700px){.apcols{grid-template-columns:1fr}}
-.apcol{background:#0d0d16;border:1px solid var(--border);border-top:3px solid var(--tc);border-radius:10px;padding:12px;min-width:0}
-.apcol.cur{box-shadow:0 0 0 1px var(--tc)}
-.apcol h3{font-size:12px;letter-spacing:1.5px;text-transform:uppercase;color:var(--tc);display:flex;justify-content:space-between}
-.apcol h3 em{font-style:normal;color:var(--play);font-size:10px}
-.apcol .hint{color:var(--dim);font-size:11px}
 .aprow{display:flex;flex-wrap:wrap;gap:6px;align-items:flex-start}
 .mv.now{border-color:var(--play)}
-.apadd{background:none;border:1px dashed #2a2a44;border-radius:8px;padding:6px 10px;color:var(--dim)}
-.mv{display:flex;align-items:center;gap:10px;background:#161626;border:1px solid #26263e;border-radius:9px;padding:8px 10px;cursor:grab;user-select:none;-webkit-user-select:none;touch-action:none;width:100%}
+.apadd{background:none;border:1px dashed #4a4a6a;border-radius:8px;padding:6px 10px;color:var(--muted)}
+.mv{display:flex;align-items:center;gap:10px;background:#161626;border:1px solid #26263e;border-radius:9px;padding:8px 10px;width:100%;text-align:left}
+.mv .from{margin-left:auto}
 .mv .ic{font-size:18px;width:24px;text-align:center}
 .mv .nm{flex:1;font-weight:500;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.mv .knobs{display:flex;gap:8px;align-items:center;font-size:10px;color:var(--dim)}
-.mv.big{flex-wrap:wrap;width:170px;padding:10px}
-.mv.big .ic{font-size:22px}
-.mv.big .nm{flex-basis:calc(100% - 40px)}
-.mv.big .knobs{flex-direction:column;align-items:stretch;width:100%;gap:5px}
-.mv.big .knobs span{display:flex;justify-content:space-between;align-items:center}
-.apbar{display:inline-block;width:34px;height:5px;border-radius:3px;background:linear-gradient(90deg,var(--muted) var(--v),#2a2a44 0)}
-.mv.big .apbar{width:80px}
 .apsw{width:12px;height:12px;border-radius:50%}
+#p-drop.inactive .apdrop,#p-drop.inactive .apsafety{opacity:.5}
+#p-drop .hint{color:var(--muted);font-size:12px;margin-top:4px}
 .apdrop{display:flex;flex-wrap:wrap;margin-top:12px}
-.apdrop>div{flex:1 1 200px;padding:10px 12px;background:#161626;border:1px solid #26263e;color:var(--muted);font-size:11px}
+.apdrop>div{flex:1 1 200px;padding:10px 12px;background:#161626;border:1px solid #26263e;color:var(--muted);font-size:12px}
 .apdrop>div:first-child{border-radius:9px 0 0 9px}.apdrop>div:last-child{border-radius:0 9px 9px 0}
 .apdrop .bar{height:22px;border-radius:2px;margin:4px 0;background:linear-gradient(90deg,#1a1a2a,var(--flash));clip-path:polygon(0 100%,100% 0,100% 100%)}
 .apdrop .bar.black{background:#000;border:1px solid #333;clip-path:none}
@@ -366,16 +391,14 @@ input.num.text{width:150px;text-align:left}
 .palette{display:flex;flex-wrap:wrap;gap:6px;padding:10px;background:#0d0d16;border:1px solid var(--border);border-radius:8px;margin-bottom:12px}
 .chip{display:inline-flex;flex-direction:column;align-items:flex-start;min-width:64px;padding:4px 8px 5px;border-radius:6px;background:#10303a;border:1px solid #0f5866;cursor:grab;user-select:none;-webkit-user-select:none;touch-action:none;position:relative}
 .chip b{font-size:15px;color:var(--accent);line-height:1.1}
-.chip small{font-size:10px;color:var(--text);opacity:.85;white-space:nowrap;min-height:1.2em}
-.chip i{position:absolute;top:3px;right:6px;font-style:normal;font-size:9px;color:var(--dim)}
+.chip small{font-size:11px;color:var(--text);opacity:.85;white-space:nowrap;min-height:1.2em}
+.chip i{position:absolute;top:3px;right:6px;font-style:normal;font-size:10px;color:var(--muted)}
 .chip{--nc:#0f5866}
 .chip.named::after{content:'';position:absolute;left:0;top:0;border:7px solid transparent;border-left-color:var(--nc);border-top-color:var(--nc);border-top-left-radius:6px;pointer-events:none}
 .chip.mini.named::after{border-width:5px}
 .chip.rainbow::after{content:'';position:absolute;left:0;top:0;width:14px;height:14px;border-top-left-radius:6px;background:conic-gradient(from 180deg,#e33,#fd0,#2c2,#2ce,#36f,#a3f,#e33);clip-path:polygon(0 0,100% 0,0 100%);pointer-events:none}
 .chip.mini.rainbow::after{width:10px;height:10px}
 .chip .bulb{position:absolute;right:5px;top:14px;font-size:10px;pointer-events:none}
-.chip .edit{position:absolute;right:4px;bottom:2px;font-size:11px;color:var(--muted);cursor:pointer;padding:0 2px}
-.chip .edit:hover{color:var(--accent)}
 .chip.editing{outline:2px solid var(--accent);outline-offset:1px}
 .chip .hb{margin-left:4px;padding:0 4px;border-radius:4px;background:#000a;color:var(--flash);font-size:10px;font-weight:700;align-self:center}
 .chip.live .hb{background:#0003;color:#000}
@@ -404,7 +427,7 @@ button,select,input.num{min-height:36px}
 button{padding:4px 10px}
 .pill{padding:6px 12px}
 .swt{width:32px;height:32px}
-.chip .x,.chip .edit{padding:6px}
+.chip .x{padding:6px}
 .section[title]::after,.set[title]>label::after{content:' ⓘ';color:var(--muted)}
 }
 .ghost{position:fixed;z-index:10;pointer-events:none;display:flex;gap:4px;transform:rotate(-4deg);box-shadow:0 6px 18px rgba(0,0,0,.6)}
@@ -416,7 +439,7 @@ button{padding:4px 10px}
 .grp.closed::before{content:'▸'}
 .grp span{font-weight:400;letter-spacing:0;text-transform:none;color:var(--dim)}
 .ev{padding-left:14px;font-size:11px;text-transform:uppercase;letter-spacing:1.1px;color:var(--muted);font-weight:600}
-.ev small{display:block;font-size:9px;font-weight:400;letter-spacing:.3px;text-transform:none;color:var(--dim);margin-top:1px}
+.ev small{display:block;font-size:11px;font-weight:400;letter-spacing:.3px;text-transform:none;color:var(--dim);margin-top:1px}
 .ev.on{color:var(--flash)}
 .ev{border-radius:4px;padding:3px 6px 3px 14px}
 .ev.hit{animation:evhit .35s ease-out}
@@ -425,7 +448,7 @@ button{padding:4px 10px}
 .ev.cur small{color:var(--muted)}
 .ev .guess{text-transform:none;letter-spacing:.3px;font-weight:400;color:var(--muted)}
 .drop{position:relative;display:flex;flex-wrap:wrap;gap:5px;min-height:34px;padding:4px 6px;border:1px solid var(--border);border-radius:6px;background:#0d0d16;align-items:center}
-.drop.empty::after{content:'drop a preset';color:var(--dim);font-size:11px}
+.drop.empty::after{content:'click a preset below, or drag one here';color:var(--dim);font-size:12px}
 .drop.active{border-color:var(--flash);box-shadow:0 0 10px rgba(255,208,0,.35)}
 .drop.target{border:1px dashed var(--accent);background:#0c1d24}
 .drop .info{color:var(--dim);font-size:11px}
@@ -435,21 +458,22 @@ button{padding:4px 10px}
 .seg{display:inline-flex;border:1px solid var(--border);border-radius:5px;overflow:hidden}
 .seg button{border:0;border-radius:0;border-right:1px solid var(--border);color:var(--muted)}
 .seg button:last-child{border-right:0}
-.seg button.on{background:#0a5a6a;color:var(--text)}
+.seg button.on,.pill.on,.mchips button.on,.mseg button.on{background:rgba(0,224,255,.16);color:var(--text);box-shadow:inset 0 0 0 1px var(--accent)}
 .ctl .sep{width:1px;height:16px;background:var(--border)}
-.legend{margin-top:12px;display:flex;flex-wrap:wrap;gap:4px 20px;color:var(--dim);font-size:11px}
+.legend{margin-top:12px;display:flex;flex-wrap:wrap;gap:6px 20px;color:var(--muted);font-size:12px;align-items:center}
 .legend b{color:var(--muted);font-weight:500}
 /* autopilot move editor and live screen */
 .mve{margin-top:12px;background:#10101a;border:1px solid var(--border);border-radius:12px;overflow:hidden}
+.mve .top select{background:#1c1c2c;color:var(--text);border:1px solid var(--border);border-radius:5px;padding:2px 4px;font:inherit}
 .mve .top{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:10px 14px;background:#151524;border-bottom:1px solid var(--border)}
 .mve .top b{font-size:15px}
 .mve .tier{padding:2px 10px;border-radius:20px;font-weight:700;font-size:11px;background:color-mix(in srgb,var(--tc) 18%,transparent);color:var(--tc)}
 .mve .x{margin-left:auto}
 .mve .step{padding:12px 14px;border-bottom:1px solid var(--border)}
-.mve h3{font-size:10px;text-transform:uppercase;letter-spacing:1.4px;color:var(--muted);margin-bottom:8px}
+.mve h3{font-size:11px;text-transform:uppercase;letter-spacing:1.4px;color:var(--muted);margin-bottom:8px}
 .mve h3 i{color:var(--accent);font-style:normal;margin-right:6px}
 .mshapes{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px}
-.mshapes>div,.mscope>div{border:1px solid #26263e;border-radius:9px;padding:7px;background:#161626;cursor:pointer;font-size:12px}
+.mshapes>button,.mscope>button{border:1px solid #26263e;border-radius:9px;padding:7px;background:#161626;cursor:pointer;font-size:12px;text-align:left;display:block;width:100%}
 .mshapes svg{width:100%;height:30px;display:block;margin-bottom:3px}
 .mshapes path{fill:none;stroke:var(--muted);stroke-width:2}
 .mshapes .sel,.mscope .sel{border-color:var(--accent)}
@@ -459,15 +483,14 @@ button{padding:4px 10px}
 .mscope{display:flex;flex-direction:column;gap:6px}
 .mscope small{display:block;color:var(--dim);font-size:11px}
 .mrig{border:1px dashed #2a2a44;border-radius:10px;padding:10px}
-.mrig .lbl{font-size:10px;color:var(--dim);text-transform:uppercase;letter-spacing:1.2px;margin-bottom:6px}
-.mfx{display:inline-flex;flex-direction:column;align-items:center;gap:3px;width:62px;margin:0 4px 8px 0;font-size:10px;color:var(--muted);cursor:pointer}
+.mrig .lbl{font-size:11px;color:var(--dim);text-transform:uppercase;letter-spacing:1.2px;margin-bottom:6px}
+.mfx{display:inline-flex;flex-direction:column;align-items:center;gap:3px;width:66px;margin:0 4px 8px 0;font-size:11px;color:var(--muted);cursor:pointer;background:none;border:0;padding:2px}
 .mfx i{width:28px;height:28px;border-radius:50%;background:#1d1d30;border:2px solid #2a2a44}
 .mfx.head i{border-radius:8px 8px 50% 50%}
 .mfx.on{color:var(--text)}
 .mfx.on i{border-color:var(--accent);background:radial-gradient(circle,rgba(0,224,255,.5),#1d1d30 70%)}
-.mfx small{font-size:9px;color:var(--dim)}
+.mfx small{font-size:11px;color:var(--dim)}
 .mchips{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
-.mchips button.on,.mseg button.on{border-color:var(--accent);color:var(--accent);background:rgba(0,224,255,.1)}
 .mknobs{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px}
 .mknobs .k{font-size:11px;color:var(--muted);margin-bottom:6px;display:flex;justify-content:space-between;gap:6px}
 .mknobs .k b{color:var(--text);font-weight:500}
@@ -475,10 +498,11 @@ button{padding:4px 10px}
 .mseg button{padding:4px 8px;font-size:11px;flex:1}
 .mknobs input[type=range]{width:100%}
 .msw{display:flex;gap:6px;align-items:center}
-.msw span{width:22px;height:22px;border-radius:50%;background:var(--c);border:2px solid transparent;cursor:pointer}
-.msw span.sel{border-color:#fff}
+.msw button{width:24px;height:24px;min-width:0;padding:0;border-radius:50%;background:var(--c);border:2px solid transparent}
+.msw button.sel{border-color:#fff}
+@media(pointer:coarse){.msw button{width:32px;height:32px}}
 .msw input{width:30px;height:24px;padding:0;border:0;background:none}
-.mauto{font-size:10px;color:var(--flash);margin-top:6px;cursor:pointer}
+.mauto{font-size:12px;color:var(--flash);margin-top:6px;background:none;border:0;padding:2px 0}
 .mauto.off{color:var(--dim)}
 .mlane{position:relative;height:90px;background:#0e0e18;border:1px solid var(--border);border-radius:8px;overflow:hidden}
 .mlane>i{position:absolute;top:0;bottom:0;width:1px;background:#1e1e32}
@@ -491,10 +515,12 @@ button{padding:4px 10px}
 .mfoot .note{color:var(--muted);font-size:12px;margin-right:auto}
 .mfoot .go{border-color:var(--play);color:var(--play)}
 #lvs{display:none}
-body.lv>*:not(#lvs):not(#takeover):not(#toast):not(#offbar):not(#boxbar){display:none!important}
+body.lv>*:not(#lvs):not(#takeover):not(#toast):not(#offbar):not(#top){display:none!important}
+body.lv #top>:not(#boxbar){display:none!important}
 body.lv #lvs{display:flex;flex-direction:column;gap:14px;padding:14px;max-width:560px;margin:0 auto;min-height:100vh;min-height:100dvh}
 body.busy #lvs{display:none!important}
-#lvs .lvh a{margin-left:auto;font-size:14px;color:var(--muted)}
+#lvs .lvh a{margin-left:auto;font-size:16px;color:var(--text);border:1px solid var(--border);border-radius:8px;padding:10px 18px;text-decoration:none;align-self:center}
+#lvs .lvnote{color:var(--muted);font-size:13px;text-align:center}
 #lvs .lvh{display:flex;align-items:baseline;gap:14px;font-size:20px}
 #lvs .lvh b{font-size:26px}
 #lvs button{font-size:20px;font-weight:700;padding:22px 8px;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
@@ -508,6 +534,7 @@ body.busy #lvs{display:none!important}
 </style>
 </head>
 <body>
+<div id="top">
 <header>
   <h1>AUTOBLINK</h1>
   <span class="kv"><span id="dot" class="dot"></span><span id="conn">connecting…</span></span>
@@ -517,38 +544,41 @@ body.busy #lvs{display:none!important}
   <span class="kv" id="uptimekv" hidden>uptime <b id="uptime" class="num">—</b></span>
   <b id="state" class="stop">■ STOP</b>
   <a id="phonelink" href="#phone" title="Big buttons for a phone: tier, blackout, strobe and fog." hidden>Phone</a>
-  <nav id="modes"><a href="#live">Live</a><a href="#lights">Lights</a><a href="#rig">Rig</a><a href="#sync">Sync</a><a href="#system">System</a></nav>
+  <nav id="modes"><a href="#live">Live</a><a href="#rig">Rig</a><a href="#lights">Lights</a><a href="#sync">Sync</a><a href="#system">System</a></nav>
 </header>
-<div id="toast" role="status" aria-live="polite"></div>
-<div id="offbar">Offline · reconnecting…</div>
 <div id="boxbar" class="live" hidden><span>The live controls are on the page of the box.</span> <a id="boxlink" target="_blank" rel="noopener">Open the box page</a></div>
 <div id="live" class="live" data-cap="dmx" hidden>
-  <div class="fader" title="The master level of all lights."><b>MASTER</b><input id="ltmaster" type="range" min="0" max="255" value="255"><span id="ltpct" class="num">100%</span></div>
+  <div class="fader" title="The master level of all lights."><b>MASTER</b><input id="ltmaster" type="range" min="0" max="255" value="255" aria-label="Master level"><span id="ltpct" class="num">100%</span></div>
   <button id="ltstrobe" class="big" title="Hold to strobe all lights.">STROBE</button>
   <button id="ltfog" class="big" title="Run the fog machine once.">FOG</button>
-  <div id="ltlayers" class="now" title="The looks that play now. Click a look to stop it."></div>
+  <button id="ltblack" class="big black" title="Hold for a blackout of all lights. B on the keyboard does the same.">BLACKOUT</button>
+  <div id="ltlayers" class="now" title="The box looks that play now. Click a look to stop it."></div>
 </div>
+</div>
+<div id="toast" role="status" aria-live="polite"></div>
+<div id="offbar">Offline · reconnecting…</div>
 <div id="lvs">
-  <div class="lvh"><b id="lvtier">-</b><span><span id="lvbpm" class="mono">-</span> BPM</span><a href="#live">Exit</a></div>
+  <div class="lvh"><b id="lvtier">-</b><span><span id="lvbpm" class="mono">-</span> BPM</span><a href="#live" class="lvexit">Exit</a></div>
   <div id="lvcard" class="lvcard">
     <div><small>Phrase</small><b id="lvph">-</b></div>
     <div><small>Console scene</small><span id="lvcs" class="nwc"></span></div>
     <div class="lvwide"><small>Energy tonight</small><span class="apmeter"><i id="lvmeter"></i></span></div>
-    <div class="lvwide"><small>Box adds</small><span id="lvbx" class="nwc"></span></div>
+    <div class="lvwide"><small>Light moves</small><span id="lvbx" class="nwc"></span></div>
   </div>
   <div class="lvt" id="lvt"></div>
+  <div id="lvpinnote" class="lvnote" hidden>The tier buttons work only in Autopilot.</div>
   <button id="lvb">BLACKOUT</button>
   <div class="lvt"><button id="lvs2">STROBE</button><button id="lvf">FOG</button></div>
 </div>
 <section id="takeover" class="panel" hidden>
   <h2>Another screen is connected</h2>
-  <p>The box sends its status to one screen at a time.</p>
+  <p>The box sends its status to one screen at a time. When this screen takes over, the strobe and the blackout that the other screen holds stop.</p>
   <div class="row"><button id="takeoverbtn">Use this screen</button></div>
 </section>
 <main>
-  <details id="p-master" class="panel" data-mode="live" open>
+  <details id="p-master" class="panel wide" data-mode="live" open>
     <summary><h2>Master <span class="kv">deck <b id="mdeck">—</b></span></h2></summary>
-    <div id="nomaster" class="empty" hidden>No player is on the Pro DJ Link network.<br>Connect the players and this device to the same network. Each device needs its own Device Number, 7 or higher (Sync).</div>
+    <div id="nomaster" class="empty" hidden>No player is on the Pro DJ Link network.<br>Connect the players and this device to the same network. Each device needs its own Device Number (Sync). Use 7 or higher: the XDJ-AZ sends the track data only to these numbers.</div>
     <div id="mgrid" class="mgrid">
       <div>
         <div id="bpm" class="num">---.-</div>
@@ -559,19 +589,13 @@ body.busy #lvs{display:none!important}
         <div class="row" id="microw" hidden title="The mic of the box gives the beat when no Pro DJ Link deck plays.">
           <span>mic <b id="micst">—</b></span>
         </div>
-        <div class="row num">
-          <span>in <b id="in16">00</b></span>
-          <span>out <b id="out16">00</b></span>
-          <span>Δ <b id="delta">—</b></span>
-          <span>clock <b id="cstate">idle</b></span>
-        </div>
       </div>
       <div>
         <div class="pk"><span id="pkind" class="none">—</span><span id="pfill" class="ftag" hidden>FILL</span></div>
-        <div class="pbar"><i id="pprog" style="width:0"></i><span id="ppct" class="num"></span></div>
+        <div class="pbar" hidden><i id="pprog" style="width:0"></i><span id="ppct" class="num"></span></div>
         <div class="row num">
           <span>beats left <b id="pleft">—</b></span>
-          <span>bar <b id="pbar16">—</b></span>
+          <span hidden>bar <b id="pbar16">—</b></span>
         </div>
         <div id="s16" class="s16"></div>
       </div>
@@ -579,7 +603,7 @@ body.busy #lvs{display:none!important}
   </details>
 
   <details id="p-decks" class="panel wide" data-cap="decks" data-mode="live" open>
-    <summary><h2>Deck Information <span id="link" class="kv"></span></h2></summary>
+    <summary><h2>Decks <span id="link" class="kv"></span></h2></summary>
     <div id="decks" class="decks"></div>
   </details>
 
@@ -590,49 +614,40 @@ body.busy #lvs{display:none!important}
   </div>
 
   <details id="p-auto" class="panel wide" data-cap="auto" data-mode="lights" hidden open>
-    <summary><h2>Now <span class="aphd"><button id="lvlink" title="Big buttons for a phone: tier, blackout, strobe and fog.">Phone screen</button></span></h2></summary>
+    <summary><h2>Now</h2></summary>
     <div id="aplive" class="aplive">
       <div class="nw"><small>Who drives</small><b id="nwdrv">-</b></div>
       <div class="nw"><small>Phrase</small><b id="nwph">-</b></div>
       <div class="nw"><small>Energy</small><span class="nwe"><span id="nwtier" class="tier"></span><b id="nwspot" class="mono"></b></span><span class="apmeter"><i id="nwmeter"></i></span></div>
       <div class="nw"><small>Console scene</small><span id="nwcs" class="nwc"></span></div>
-      <div class="nw"><small>Box adds</small><span id="nwbx" class="nwc"></span></div>
+      <div class="nw"><small>Light moves</small><span id="nwbx" class="nwc"></span></div>
       <span id="nwnext" class="next"></span>
-      <div class="nwbtn"><span id="nwpin" class="seg"></span><button id="nwblack" title="Hold for a blackout of all lights. B on the keyboard does the same.">BLACKOUT</button></div>
-    </div>
-  </details>
-
-  <details id="p-rules" class="panel wide" data-cap="scenes" data-mode="lights" open>
-    <summary><h2>Rules <span class="sum">one rule for each phrase and energy tier · the rules apply to every track · click a rule to edit it · drag a preset to move it, hold Shift to copy it</span></h2></summary>
-    <div id="tl" class="tl"></div>
-    <div class="rulewrap">
-      <div class="rulemain"><div id="rules" class="rules"></div></div>
-      <aside class="ruled"><div id="ruled"></div><div id="apform"></div></aside>
+      <div class="nwbtn"><span id="nwpin" class="seg"></span></div>
     </div>
   </details>
 
   <details id="p-scenes" class="panel wide" data-cap="scenes" data-mode="lights" open>
     <summary><h2>Console scenes</h2></summary>
-    <div class="hint">A preset sends one MIDI note to the console. A preset with 💡 also plays its box look. Drag a preset onto a rule.</div>
+    <div class="hint">A preset sends one MIDI note to the console. Click a preset in the rule editor to add it to the rule. ▶ tests a preset.</div>
+    <div id="scport" class="warnline" hidden>No MIDI output port. The console gets no note. <a href="#sync">Go to Sync</a></div>
+    <div id="sccoll" class="warnline" hidden></div>
     <div class="scfg">
       <label title="The MIDI channel of the scene notes, 1 to 16.">Channel <input id="scch" class="num" inputmode="numeric"></label>
       <label title="The note of preset 1. Preset 2 is the next note.">First note <input id="scfirst" class="num" inputmode="numeric"></label>
       <label title="The number of presets, 1 to 32.">Presets <input id="sccount" class="num" inputmode="numeric"></label>
       <label title="On: the controller shows one preset at a time, and a note off can end the preset that shows. A flash then ends before the next note, and the held scene comes back after a flash or a pulse. Off: the presets are layers, and each flash keeps its full decay.">One preset at a time <button id="scone" class="sw"></button></label>
-      <span class="hint">Drag a preset onto an event · Shift-click for a range · Click a preset to test it · Double-click to rename · Add a note outside the range at the end of the presets<span data-cap="dmx" hidden> · 💡 has a DMX look · ✎ opens the look</span></span>
+      <span class="hint">Click a preset to name it, test it<span data-cap="dmx" hidden> or give it a box look (💡)</span> · Shift-click selects a range · drag a preset onto a rule</span>
     </div>
     <div id="palette" class="palette"></div>
     <div id="lookedit" class="editor" hidden></div>
-    <div class="hint">Other events: these rows play in every tier.</div>
-    <div id="slots" class="slots"></div>
-    <div class="legend">
-      <span><b>on trigger</b> next preset each time the event fires</span>
-      <span><b>every N bars</b> next preset every N bars while the scene is on</span>
-      <span><b>↑ ⇄ 🎲</b> up · ping-pong · random</span>
-      <span><b>pulse</b> note on and off at once</span>
-      <span><b>hold</b> note stays on until the next scene</span>
-      <span><b>flash</b> note goes off after the decay</span>
-      <span><b>pulse · hold · flash</b> apply to the box look of the preset too</span>
+  </details>
+
+  <details id="p-rules" class="panel wide" data-cap="scenes" data-mode="lights" open>
+    <summary><h2>Rules <span class="sum">click a cell to edit its rule · drag a preset to move it (Shift copies it)</span></h2></summary>
+    <div id="tl" class="tl"></div>
+    <div class="rulewrap">
+      <div class="rulemain"><div id="rules" class="rules"></div><div id="rulelegend" class="legend"></div></div>
+      <aside class="ruled"><div id="ruled"></div><div id="apform"></div></aside>
     </div>
   </details>
 
@@ -642,14 +657,12 @@ body.busy #lvs{display:none!important}
   </details>
 
   <details id="p-dmx" class="panel wide" data-cap="dmx" data-mode="rig" hidden open>
-    <summary><h2>Box DMX <span id="stsum" class="sum"></span></h2></summary>
+    <summary><h2>Rig <span id="stsum" class="sum"></span></h2></summary>
     <div id="ltsrc" class="hint"></div>
-    <div id="deskhead" class="section" title="A lighting desk can send DMX IN or Art-Net to the box. DMX Mode sets how the box merges it with its own light.">Desk in <span id="deskin" class="hint"></span></div>
-    <div id="set-dmx" class="sgrid"></div>
-    <div class="section" title="A file with the show and the scenes. Load a file to replace them.">Show file <button id="shbak">Download</button> <button id="shres">Load</button><input id="shfile" type="file" accept=".json,application/json" hidden></div>
     <div class="section" title="The lights on the DMX line. The address is the first channel.">Lights <button id="ltaddfx">+ Light</button> <button id="ltlib" title="Add a light from the Open Fixture Library. The box needs internet.">+ From library</button> <button id="ltpack" title="Give the lights addresses one after the other, in their order on the DMX line." hidden>Pack addresses</button></div>
     <div id="ltofl" class="oflbox" hidden>
-      <div class="line"><input id="oflq" class="num text" type="text" maxlength="64" placeholder="Search a light (3 letters)" autocomplete="off"><span id="oflst"></span><button id="oflx" class="x" aria-label="Close the library">✕</button></div>
+      <div class="line"><input id="oflq" class="num text" type="text" maxlength="64" placeholder="Search a light (3 letters)" autocomplete="off" aria-label="Search a light"><span id="oflst"></span><button id="oflx" class="x" aria-label="Close the library">✕</button></div>
+      <div class="hint">The box gets the light from the internet. While it searches, the page gets no status for some seconds.</div>
       <div id="oflres" class="oflres"></div>
       <div id="ofldet" class="ofldet" hidden></div>
     </div>
@@ -660,6 +673,9 @@ body.busy #lvs{display:none!important}
     <div id="ltpos" class="cardrow"></div>
     <div class="section">Idle look</div>
     <div id="ltidle" class="cardrow"></div>
+    <div class="section" title="A file with the show and the scenes. Load a file to replace them.">Show file <button id="shbak">Download</button> <button id="shres">Load</button><input id="shfile" type="file" accept=".json,application/json" hidden></div>
+    <div id="deskhead" class="section" title="A lighting desk can send DMX IN or Art-Net to the box. DMX Mode sets how the box merges it with its own light.">Desk in <span id="deskin" class="hint"></span></div>
+    <div id="set-dmx" class="sgrid"></div>
   </details>
 
   <details id="p-settings" class="panel wide" data-cap="settings" data-mode="sync" open>
@@ -675,6 +691,7 @@ body.busy #lvs{display:none!important}
 
   <details id="p-output" class="panel wide" data-cap="output" data-mode="sync" open>
     <summary><h2>Output Status</h2></summary>
+    <div class="row num"><span>in <b id="in16">00</b></span><span>out <b id="out16">00</b></span><span>Δ <b id="delta">—</b></span><span>clock <b id="cstate">idle</b></span></div>
     <div class="row"><span>port <b id="oport">—</b> <span id="oconn"></span></span><span>clock <b id="oclock">—</b></span><span class="num">pulses <b id="opulses">0</b></span></div>
     <div class="row num"><span>notes <b id="onotes">0</b></span><span>CCs <b id="occs">0</b></span><span id="odropped"></span><span>MTC <b id="omtc">—</b></span></div>
     <div class="row" id="dmxrow" hidden><span>DMX <b id="odmx">—</b></span></div>
@@ -697,7 +714,7 @@ body.busy #lvs{display:none!important}
         <div class="row"><button id="fwcheck" title="Read the version of the latest release on GitHub. The box needs a network with internet.">Check for update</button> <i id="fwspin" class="spin" hidden></i> <button id="fwinstall" hidden></button></div>
         <progress id="fwbar" max="100" hidden></progress>
         <div class="row" id="fwerr"></div>
-        <div class="row"><button id="reboot" title="Restart the box. The settings stay. A WiFi change applies after the restart.">Restart</button></div>
+        <div class="row"><button id="reboot" class="danger" title="Restart the box. The settings stay. A WiFi change applies after the restart.">Restart</button></div>
       </div>
       <div id="set-wifi" class="group" data-cap="ota"><div class="section">WiFi</div></div>
       <div class="group" data-cap="ota">
@@ -741,18 +758,26 @@ let ws = null, backoff = 500, caps = null, status = null, beatCap = false, lastB
 
 function send(obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
 
-/** Shows a message for 4 s. With `undo`, the message has an Undo button and stays for 6 s. */
+/**
+ * Shows a message. An error stays until the user closes it. With `undo`, the message has an Undo
+ * button and stays for 6 s. A note (`note`) stays for 4 s.
+ */
 function toast(text, undo) {
   const t = $('toast');
   t.replaceChildren(text);
   t.classList.toggle('info', !!undo);
+  clearTimeout(toastTimer);
   if (undo) {
     const b = h('button', null, 'Undo');
     b.addEventListener('click', () => { t.replaceChildren(); undo(); });
     t.append(b);
-  }
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.replaceChildren(), undo ? 6000 : 4000);
+    toastTimer = setTimeout(() => t.replaceChildren(), 6000);
+  } else t.append(closeBtn('Close the message', () => t.replaceChildren()));
+}
+/** Shows a note that is not an error for 4 s. */
+function note(text) {
+  note(text);
+  toastTimer = setTimeout(() => $('toast').replaceChildren(), 4000);
 }
 
 // The tab icon blinks on each master beat: the light cone turns yellow for 100 ms.
@@ -794,7 +819,8 @@ function syncDmx() {
   $('boxbar').hidden = !box;
   // The live screen sends to this server. Without the capability, its buttons do nothing.
   $('lvt').hidden = !caps.has('auto') || !!box;
-  $('lvb').hidden = $('lvs2').hidden = $('lvf').hidden = $('nwblack').hidden = !own || !!box;
+  $('lvb').hidden = $('lvs2').hidden = $('lvf').hidden = !own || !!box;
+  $('ltblack').hidden = !caps.has('auto');
   $('nwpin').hidden = $('lvt').hidden;
   $('phonelink').hidden = $('lvt').hidden && $('lvb').hidden;
   if (box) $('boxlink').href = 'http://' + box + '/';
@@ -802,7 +828,7 @@ function syncDmx() {
   set('ltsrc', box ? 'Editing the show of the box at ' + box
     + '. The preset numbers and names are those of this computer. The box fires its own presets.'
     + (lan ? ' Open this page at http://127.0.0.1:' + location.port + ' to save to the box.' : '')
-    : 'Editing the show of ' + (BOX ? 'the box at ' + BOX : 'this computer (Art-Net)'));
+    : 'Editing the show of ' + (BOX ? 'the box at ' + BOX : caps.has('ota') ? 'this box' : 'this computer (Art-Net)'));
   navSync();
   renderDrv();
   // The first status decides the endpoint, so that the page loads one show only.
@@ -815,7 +841,7 @@ function syncDmx() {
   // An edit that waits for its save goes to the old endpoint first.
   if (showTimer && had) { clearTimeout(showTimer); showPosting = showPost(true, was); }
   if (from !== null) {
-    if (had) toast('Now editing the show of ' + (box ? 'the box' : 'this computer'));
+    if (had) note('Now editing the show of ' + (box ? 'the box' : 'this computer'));
     loadShow();
   }
 }
@@ -863,7 +889,7 @@ function onStatus(s) {
   renderDrv();
   if (show) {
     const a = s.auto, k = a ? [a.on, a.tier, a.moves].join() : '';
-    if (k !== apKey && !apDragging) { apKey = k; renderAutoView(); }
+    if (k !== apKey) { apKey = k; renderAutoView(); }
   }
   renderAutoLive();
   const sk = s.scene ? [s.scene.row, s.scene.tier, s.scene.phrase].join() : '';
@@ -1024,7 +1050,6 @@ function renderDecks(s) {
     if (d.on_air) flags.push(h('span', 'tag air', 'ON-AIR'));
     if (d.sync) flags.push(h('span', 'tag sync', 'SYNC'));
     if (d.beat) flags.push('beat ' + [1, 2, 3, 4].map((i) => (i === d.beat ? '▮' : '▯')).join(''));
-    if (d.beat_count != null) flags.push(' #' + d.beat_count);
     if (d.playhead_ms != null) flags.push(' ' + fmtTime(d.playhead_ms) + (d.track_len_ms ? ' / ' + fmtTime(d.track_len_ms) : ''));
     let phrase = null;
     if (d.phrase) {
@@ -1036,7 +1061,6 @@ function renderDecks(s) {
       top,
       flags.length > 0 && h('div', 'line num', ...flags),
       d.track && h('div', 'line track', '♫ ' + d.track),
-      d.src && h('div', 'line', 'src: ' + d.src),
       w && w.canvas,
       phrase,
       d.phrase_note && h('div', 'line', d.phrase_note));
@@ -1229,14 +1253,14 @@ const HELP = {
   'OSC Output': 'Open Sound Control over UDP to lighting desks and media servers.',
   'Network Interface': 'The network port that gets the Pro DJ Link packets from the players. Click to select the next port.',
   'Source Mode': 'The source of the tempo and the beat. Auto uses Ableton Link when a Link peer is present. If not, it uses Pro DJ Link.',
-  'Device Number': 'The player number (1–15) of this app on Pro DJ Link. Use a number that no player uses. After a change, the app joins the network again with the new number.',
+  'Device Number': 'The player number (1–15) of this app on Pro DJ Link. Use a number from 7 that no player uses: the XDJ-AZ sends the track ID only to 7 or higher. After a change, the app joins the network again with the new number.',
   'Clock Enabled': 'Sends MIDI clock, Start and Stop on the output port.',
   'Clock Loop Sync': 'Locks the clock to the phrases of the master deck. After a resume, the clock waits for the next phrase start before it sends Start.',
   'BPM Smoothing': 'The time in ms in which the clock follows a tempo change. A higher value gives less jitter but a slower response. 0 follows at once.',
   'Latency Comp': 'Moves the clock pulses later (positive) or earlier (negative), in ms. Use it to align the clock with the sound.',
   'Phrase Lock Stable': 'The number of bars between two full resyncs of the clock to the beat.',
   'Notes Enabled': 'Sends the MIDI notes below. When off, the app sends no note.',
-  'Note Channel': 'The MIDI channel (1–16) of all notes.',
+  'Note Channel': 'The MIDI channel (1–16) of the notes in this group. The console scenes have their own channel in Lights › Console scenes.',
   'Beat Note': 'The note on each beat. The velocity is 127 on beat 1, 64 on beat 3 and 80 on beats 2 and 4.',
   'Downbeat Note': 'The note on beat 1 of each bar.',
   'Phrase Change Note': 'The note when the phrase of the master deck changes.',
@@ -1272,6 +1296,9 @@ const setRows = new Map();
 // the end of its table (index 33) can join an earlier group.
 const setGroups = new Map();
 let group = null, groupName = null;
+// The last item of each setting by its label, for the note check of Console scenes.
+const setByLabel = new Map();
+
 // The firmware groups that do not belong to the Sync tab. The rest goes to #sgrid.
 const SECTION_HOME = { DMX: 'set-dmx', Display: 'sysgrid' };
 
@@ -1305,7 +1332,9 @@ function onSettings(m) {
       parent.append(row.el);
     }
     row.update(it);
+    setByLabel.set(it.label, it);
   }
+  if (scenes) renderPortNote();
 }
 
 function buildSetting(it) {
@@ -1369,7 +1398,11 @@ function buildSetting(it) {
   return { el: h('div', 'set', ...parts), update(it) { val.textContent = it.value; } };
 }
 
+let portsMsg = null; // the last ports message, for the warning of Console scenes
+
 function onPorts(m) {
+  portsMsg = m;
+  if (scenes) renderPortNote();
   const items = m.ports.map((name, index) => {
     const active = name === m.active;
     const b = h('button', 'port' + (active ? ' active' : ''), h('span', 'mark', active ? '●' : ''), name);
@@ -1493,18 +1526,21 @@ const PHRASES = SCENE_EVENTS.slice(0, 6);
 const TIER_KEYS = ['calm', 'groove', 'peak'];
 const ROW_MAX_TIER = 8;
 // The fallback tree: a phrase, its family node, then Any phrase. `Event::family` in autoblink-core-midi.
-const FAMILIES = [['low', 'Low', 'Intro · Break · Outro', ['intro', 'break', 'outro']], ['body', 'Body', 'Groove', ['groove']],
-  ['high', 'High', 'Build · Drop', ['build', 'drop']]];
+// The page names the nodes low and high "Quiet parts" and "Lift". The wire names stay.
+const FAMILIES = [['low', 'Quiet parts', 'Intro · Break · Outro', ['intro', 'break', 'outro']], ['body', 'Body', 'Groove', ['groove']],
+  ['high', 'Lift', 'Build · Drop', ['build', 'drop']]];
 const NODES = ['low', 'body', 'high', 'any'];
 const familyOf = (ev) => (FAMILIES.find((f) => f[3].includes(ev)) || [null])[0];
 /** True for a phrase or a node: the rows of the tree can have a tier, add or none. */
 const isTree = (ev) => PHRASES.includes(ev) || NODES.includes(ev);
 /** The nodes that a cell looks in, the cell itself first. */
 const parentsOf = (ev) => (PHRASES.includes(ev) ? [ev, familyOf(ev), 'any'] : ev === 'any' ? ['any'] : NODES.includes(ev) ? [ev, 'any'] : [ev]);
-/** The tiers that a cell looks in: the tier, then Groove, then Every tier. */
+/** The tiers that a cell looks in: the tier, then Mid (wire name groove), then Any tier. */
 const tiersOf = (tier) => (tier ? [tier, ...(tier === 'groove' ? [] : ['groove']), null] : [null]);
 const keyOf = (ev, tier) => (tier ? ev + '|' + tier : ev);
 const keySplit = (k) => { const [ev, tier] = k.split('|'); return [ev, tier || null]; };
+/** The cells that `ScenesConfig::resolve` looks in for the cell (ev, tier), in its order. */
+const searchPath = (ev, tier) => parentsOf(ev).flatMap((n) => tiersOf(tier).map((t) => keyOf(n, t)));
 
 /** The row of a key. The defaults of a new row: a phrase row steps every 2 bars, a rhythm row holds its note. */
 function sceneRow(key) {
@@ -1534,6 +1570,17 @@ function sceneSave() {
     scenes = JSON.parse(JSON.stringify(scenesSrv));
   } else send(cmd);
   renderScenes();
+}
+
+/** Runs a scene edit, and offers to undo it in a toast. */
+function sceneUndo(text, f) {
+  const before = JSON.stringify(scenes);
+  f();
+  toast(text, () => {
+    scenes = JSON.parse(before);
+    for (const k of Object.keys(sceneDraft)) delete sceneDraft[k];
+    sceneSave();
+  });
 }
 
 /** Changes the row of a key. A row that gets presets moves from the draft into the settings. */
@@ -1620,6 +1667,7 @@ function sceneRemoveExtra(k) {
 function seg(options, value, onPick) {
   return h('span', 'seg', ...options.map(([v, text, title]) => {
     const b = h('button', v === value ? 'on' : null, text);
+    b.ariaPressed = String(v === value);
     if (title) b.title = title;
     b.addEventListener('click', () => onPick(v));
     return b;
@@ -1629,8 +1677,8 @@ function seg(options, value, onPick) {
 function renderScenes() {
   if (!scenes) return;
   scenePending = false;
-  set('scone', scenes.one_at_a_time ? 'ON' : 'OFF');
-  $('scone').style.color = scenes.one_at_a_time ? 'var(--play)' : 'var(--muted)';
+  set('scone', scenes.one_at_a_time ? '✓' : '✗');
+  $('scone').ariaPressed = String(!!scenes.one_at_a_time);
   for (const [id, v] of [['scch', scenes.channel + 1], ['scfirst', scenes.first_note], ['sccount', scenes.count]]) {
     if (document.activeElement !== $(id)) $(id).value = v;
   }
@@ -1641,67 +1689,84 @@ function renderScenes() {
   for (let i = 0; i < scenes.count; i++) {
     const c = sceneChip(i, false);
     c.classList.toggle('sel', sceneSel.has(i));
-    c.title = 'Note ' + (scenes.first_note + i) + '. Click to test it.';
+    c.title = 'Note ' + (scenes.first_note + i) + '. Click to select it. Drag it onto a rule.';
     c.classList.toggle('editing', lookOpen === i);
-    if (show) {
-      if (show.looks[i]) c.append(h('span', 'bulb', '💡'));
-      const ed = h('span', 'edit', '✎');
-      ed.title = lookOpen === i ? 'Close the look of this preset.' : 'Edit the DMX look of this preset.';
-      ed.addEventListener('pointerdown', (e) => e.stopPropagation());
-      ed.addEventListener('click', () => { lookOpen = lookOpen === i ? null : i; renderScenes(); renderLights(); if (lookOpen !== null) seeIt('lookedit'); });
-      c.append(ed);
-    }
+    if (show && show.looks[i]) c.append(h('span', 'bulb', '💡'));
     sceneDrag(c, { from: 'palette', idx: i });
     chips.push(c);
   }
   scenes.extra.forEach((x, k) => {
     const c = sceneChip(EXTRA_BASE + k, false);
     c.classList.toggle('sel', sceneSel.has(EXTRA_BASE + k));
-    c.title = 'Note ' + x.note + '. Click to test it.';
-    const del = h('em', 'x', '×');
-    del.title = 'Remove this note';
-    del.style.position = 'absolute'; del.style.bottom = '2px'; del.style.right = '4px';
-    del.addEventListener('pointerdown', (e) => e.stopPropagation());
-    del.addEventListener('click', () => sceneRemoveExtra(k));
-    c.append(del);
+    c.title = 'Note ' + x.note + '. Click to select it. Drag it onto a rule.';
     sceneDrag(c, { from: 'palette', idx: EXTRA_BASE + k });
     chips.push(c);
   });
   chips.push(sceneAddForm());
+  const bar = palBar();
+  if (bar) chips.push(bar);
   $('palette').replaceChildren(...chips);
-
-  const closed = sceneClosed();
-  const out = [];
-  sceneRowEls.clear();
-  for (const [name, note, cap, events] of SCENE_GROUPS.slice(2)) {
-    if (cap && caps && !caps.has(cap)) continue;
-    const head = h('div', 'grp' + (closed.has(name) ? ' closed' : ''), name, h('span', null, note));
-    head.role = 'button';
-    head.tabIndex = 0;
-    head.ariaExpanded = String(!closed.has(name));
-    head.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); head.click(); } });
-    head.addEventListener('click', () => {
-      closed.has(name) ? closed.delete(name) : closed.add(name);
-      try { localStorage.setItem('autoblink.scenes.closed', JSON.stringify([...closed])); } catch { /* ignore */ }
-      renderScenes();
-    });
-    out.push(head);
-    if (closed.has(name)) continue;
-    for (const [ev, label, sub] of events) out.push(...sceneRowView(ev, label, sub));
-  }
-  $('slots').replaceChildren(...out);
+  renderPortNote();
   renderRules();
   renderRuleEditor();
   if (status) renderSceneLive(status.scene);
   renderDrv();
 }
 
-function sceneClosed() {
-  try {
-    const saved = localStorage.getItem('autoblink.scenes.closed');
-    if (saved) return new Set(JSON.parse(saved));
-  } catch { /* storage blocked */ }
-  return new Set(['Mixer']);
+/** The bar under the palette for one selected preset: its name, a test, its box look and its removal. */
+function palBar() {
+  if (sceneSel.size !== 1) return null;
+  const i = [...sceneSel][0], k = i - EXTRA_BASE, x = i >= EXTRA_BASE ? scenes.extra[k] : null;
+  const name = h('input', 'num name');
+  name.maxLength = 12;
+  name.value = x ? x.label : scenes.labels[i] || '';
+  name.placeholder = 'name';
+  name.ariaLabel = 'Name';
+  name.addEventListener('change', () => {
+    if (x) x.label = name.value.trim();
+    else { while (scenes.labels.length <= i) scenes.labels.push(''); scenes.labels[i] = name.value.trim(); }
+    sceneSave();
+  });
+  name.addEventListener('keydown', (e) => { if (e.key === 'Enter') name.blur(); });
+  const test = h('button', null, '▶ Test');
+  test.title = 'Sends the note now. A box look stays until the next rule fires.';
+  test.addEventListener('click', () => send({ type: 'scene_test', preset: i }));
+  const parts = [sceneChip(i, true), h('label', null, 'Name ', name), test];
+  if (show && !x) {
+    const look = h('button', lookOpen === i ? 'on' : null, show.looks[i] ? '💡 Box look' : '+ Box look');
+    look.title = 'The DMX look that the box plays with this preset in Manual rules.';
+    look.addEventListener('click', () => { lookOpen = lookOpen === i ? null : i; renderScenes(); renderLights(); if (lookOpen !== null) seeIt('lookedit'); });
+    parts.push(look);
+  }
+  if (x) {
+    const del = h('button', null, 'Remove note');
+    del.addEventListener('click', () => sceneUndo('Note ' + x.note + ' removed', () => { sceneSel.clear(); sceneRemoveExtra(k); }));
+    parts.push(del);
+  }
+  return h('div', 'palbar', ...parts);
+}
+
+/** The warnings of Console scenes: no MIDI port, and notes that Sync sends on the same channel. */
+function renderPortNote() {
+  const p = portsMsg;
+  $('scport').hidden = !(caps && caps.has('ports') && p && (!p.active || p.connected === false));
+  const clash = noteClash();
+  $('sccoll').hidden = !clash;
+  set('sccoll', clash);
+}
+
+/** The notes of Sync that are on the channel of the scenes and in the range of the presets. */
+function noteClash() {
+  const v = (l) => setByLabel.get(l), ch = v('Note Channel'), en = v('Notes Enabled');
+  if (!scenes || !ch || +ch.raw !== scenes.channel + 1 || (en && /off/i.test(en.value))) return '';
+  const lo = scenes.first_note, hi = lo + scenes.count - 1, hits = [];
+  for (const l of ['Beat Note', 'Downbeat Note', 'Phrase Change Note', 'No Bass Note']) {
+    const it = v(l);
+    if (it && it.on !== false && +it.raw >= lo && +it.raw <= hi) hits.push(l + ' ' + it.raw);
+  }
+  const b = v('Phrase Kind Base Note');
+  if (b && b.on !== false && +b.raw <= hi && +b.raw + 11 >= lo) hits.push('Phrase Kind ' + b.raw + '–' + (+b.raw + 11));
+  return hits.length ? 'Sync sends notes on the same channel in the range of the presets: ' + hits.join(', ') + '. The console then gets them too. Change the channel or the first note.' : '';
 }
 
 function sceneRowView(key, label, sub) {
@@ -1721,7 +1786,7 @@ function sceneRowView(key, label, sub) {
     const x = h('em', 'x', '×');
     x.title = 'Remove';
     x.addEventListener('pointerdown', (e) => e.stopPropagation());
-    x.addEventListener('click', () => sceneEdit(key, (r) => rowRemove(r, pos)));
+    x.addEventListener('click', () => sceneUndo('Preset removed', () => sceneEdit(key, (r) => rowRemove(r, pos))));
     c.append(x);
     sceneDrag(c, { from: 'row', ev: key, pos });
     drop.append(c);
@@ -1734,10 +1799,10 @@ function sceneRowView(key, label, sub) {
     if (e.target !== drop || !sceneSel.size) return;
     const add = [...sceneSel].sort((a, b) => a - b);
     sceneSel.clear();
-    sceneEdit(key, (r) => rowAdd(r, add));
+    cellAdd(key, add);
   });
 
-  const parts = [seg([[false, 'on trigger', 'The next preset each time the event fires.'], [true, 'every', 'The next preset every N bars.']],
+  const parts = [seg([[false, 'on trigger', 'The next preset each time the event fires.'], [true, 'every', 'The next preset every N bars while the scene is on.']],
     r.advance > 0, (every) => sceneEdit(key, (r) => { r.advance = every ? (r.advance || 4) : 0; }))];
   if (r.advance > 0) {
     const sel = h('select', null, ...ADVANCE.map((n) => h('option', null, n + (n === 1 ? ' bar' : ' bars'))));
@@ -1746,12 +1811,13 @@ function sceneRowView(key, label, sub) {
     parts.push(sel);
   }
   if (r.presets.length > 1) {
-    parts.push(seg([['up', '↑', 'Up'], ['ping_pong', '⇄', 'Ping-pong'], ['random', '🎲', 'Random']], r.order,
+    parts.push(seg([['up', '↑', 'The presets in order'], ['ping_pong', '⇄', 'Up, then back down'], ['random', '🎲', 'A random preset']], r.order,
       (o) => sceneEdit(key, (r) => { r.order = o; })));
   }
   parts.push(h('span', 'sep'));
-  const gates = SCENE_RHYTHM.includes(ev) ? [['hold', 'hold'], ['pulse', 'pulse'], ['flash', 'flash']]
-    : [['pulse', 'pulse'], ['hold', 'hold'], ['flash', 'flash']];
+  const G = { pulse: ['pulse', 'pulse', 'The note goes on and off at once.'], hold: ['hold', 'hold', 'The note stays on until the next scene.'],
+    flash: ['flash', 'flash', 'The note goes off after the decay.'] };
+  const gates = (SCENE_RHYTHM.includes(ev) ? ['hold', 'pulse', 'flash'] : ['pulse', 'hold', 'flash']).map((g) => G[g]);
   parts.push(seg(gates, r.gate, (g) => sceneEdit(key, (r) => {
     r.gate = g;
     // A flash starts with half a beat. The old default of 250 ms changes too.
@@ -1815,11 +1881,14 @@ function renderSceneLive(sc) {
   const events = sc && sc.events;
   if (events && sceneEvents) {
     SCENE_EVENTS.forEach((ev, i) => {
+      if (i < 6 || events[i] === sceneEvents[i]) return;
       const el = sceneRowEls.get(ev);
-      if (i < 6 || !el || events[i] === sceneEvents[i]) return;
-      el.name.classList.remove('hit');
-      void el.name.offsetWidth; // restart the animation
-      el.name.classList.add('hit');
+      for (const n of [el && el.name, document.querySelector('.topev[data-ev="' + ev + '"]')]) {
+        if (!n) continue;
+        n.classList.remove('hit');
+        void n.offsetWidth; // restart the animation
+        n.classList.add('hit');
+      }
     });
   }
   sceneEvents = events || null;
@@ -1853,7 +1922,7 @@ let selCell = { ev: 'drop', tier: null }, rulesKey = '', ruledKey = null;
 
 /** True when the table shows the tier columns: the autopilot exists and Manual rules is off. */
 const tiersOn = () => !!(caps && caps.has('auto') && show && drvNow() !== 'manual');
-const tierName = (t) => (t ? TIERS[TIER_KEYS.indexOf(t)][0] : 'Every tier');
+const tierName = (t) => (t ? TIERS[TIER_KEYS.indexOf(t)][0] : 'Any tier');
 const evName = (ev) => (!ev || ev === 'any' ? 'Any phrase' : (FAMILIES.find((f) => f[0] === ev) || SCENE_GROUPS.flatMap((g) => g[3]).find(([e]) => e === ev) || [ev, ev])[1]);
 /** The name of the cell of a row key, for example "High · Peak". */
 const fromName = (key) => { const [e, t] = keySplit(key); return evName(e) + ' · ' + tierName(t); };
@@ -1869,15 +1938,13 @@ function ruleCell(ev, tier) {
   const own = ev ? keyOf(ev, tier) : null, chain = [];
   let dark = null;
   if (ev && isTree(ev)) {
-    find: for (const n of parentsOf(ev)) {
-      for (const t of tiersOf(tier)) {
-        const r = scenes.rows.find((x) => x.event === n && (x.tier || null) === t);
-        if (!r) continue;
-        if (r.none) { if (!chain.length) dark = keyOf(n, t); break find; }
-        if (!r.presets.length) continue;
-        chain.unshift(r);
-        if (!r.add) break find;
-      }
+    for (const k of searchPath(ev, tier)) {
+      const [n, t] = keySplit(k), r = scenes.rows.find((x) => x.event === n && (x.tier || null) === t);
+      if (!r) continue;
+      if (r.none) { if (!chain.length) dark = k; break; }
+      if (!r.presets.length) continue;
+      chain.unshift(r);
+      if (!r.add) break;
     }
   } else if (ev) {
     const r = scenes.rows.find((x) => x.event === ev && !x.tier && x.presets.length);
@@ -1890,11 +1957,12 @@ function ruleCell(ev, tier) {
     for (const tg of new Set(ms.map(tkey))) {
       const fill = (ph, t) => ms.flatMap((m, i) => (tkey(m) === tg && (m.phrase || 'any') === ph && apTier(m.spot) === t ? [i] : []));
       let got = [], from = null;
-      find: for (const n of parentsOf(ev || 'any')) {
-        for (const t of tiersOf(tier).filter(Boolean)) {
-          got = fill(n, TIER_KEYS.indexOf(t));
-          if (got.length) { from = keyOf(n, t) === keyOf(ev || 'any', tier) ? null : keyOf(n, t); break find; }
-        }
+      // A move has no Any tier: `move_cands` stops at Mid.
+      for (const k of searchPath(ev || 'any', tier)) {
+        const [n, t] = keySplit(k);
+        if (!t) continue;
+        got = fill(n, TIER_KEYS.indexOf(t));
+        if (got.length) { from = k === keyOf(ev || 'any', tier) ? null : k; break; }
       }
       for (const i of got) moves.push({ i, from });
     }
@@ -1914,46 +1982,81 @@ function selectCell(ev, tier) {
   renderRules();
   renderRuleEditor();
   renderAutoForm();
+  // Below 1100 px, the editor is under the table.
+  if (matchMedia('(max-width:1100px)').matches) seeIt('ruled');
 }
 
-/** One cell of the table. */
-function ruleCellView(ev, t, tiers, nowCell, live) {
-  const c = ruleCell(ev, t), own = keyOf(ev, t), el = h('div', 'rc' + (selCell.ev === ev && selCell.tier === t ? ' sel' : ''));
+/** The column of a tier in the table: Calm, Mid, Peak, then Any tier. */
+const colOf = (t) => (t ? TIER_KEYS.indexOf(t) : 3);
+
+/** An arrow from a cell to the cell that gives it a part: ↑ for a parent row, ← or → for another tier. */
+function fromArrow(own, src) {
+  const [e1, t1] = keySplit(own), [e2, t2] = keySplit(src);
+  const dx = Math.sign(colOf(t2) - colOf(t1));
+  return (e1 !== e2 ? ['↖', '↑', '↗'] : ['←', '·', '→'])[dx + 1];
+}
+
+/** One cell of the table. `path` holds the cells that the search of the selected cell looks in. */
+function ruleCellView(ev, t, tiers, nowCell, live, path) {
+  const c = ruleCell(ev, t), own = keyOf(ev, t), sel = selCell.ev === ev && selCell.tier === t;
+  const mine = scenes.rows.some((r) => r.event === ev && (r.tier || null) === t) || (tiers && c.moves.some((m) => !m.from));
+  const el = h('div', 'rc' + (sel ? ' sel' : '') + (mine ? ' mine' : ''));
   el.dataset.ev = own;
-  if (own === nowCell) {
-    el.classList.add('now');
-    el.append(h('span', 'badge', 'NOW'));
+  el.tabIndex = 0;
+  if (t) el.style.setProperty('--tc', 'var(--tc' + TIER_KEYS.indexOf(t) + ')');
+  const step = path.keys.indexOf(own);
+  if (step >= 0) {
+    const s = h('span', 'step' + (path.win.has(own) ? ' win' : ''), String(step + 1));
+    s.title = 'Step ' + (step + 1) + ' of the search of the selected cell.' + (path.win.has(own) ? ' This rule plays there.' : '');
+    el.append(s);
   }
-  if (c.dark) el.append(h('span', 'dark', 'none'), ...(c.dark !== own ? [h('span', 'from', 'from ' + fromName(c.dark))] : []));
+  if (own === nowCell) { el.classList.add('now'); el.append(h('span', 'badge', 'NOW')); }
+  // The selected cell names its sources. The other cells show an arrow, and the name is in the tooltip.
+  const from = (k, text) => {
+    if (sel) return h('span', 'from', text + ' ' + fromName(k));
+    const a = h('span', 'arrow', fromArrow(own, k));
+    a.title = text + ' ' + fromName(k);
+    return a;
+  };
+  if (c.dark) el.append(h('span', 'dark' + (c.dark === own ? ' own' : ''), 'none'), ...(c.dark !== own ? [from(c.dark, 'from')] : []));
   // A drag moves a preset to another cell, and Shift copies it. A preset of another cell is always a copy.
   for (const r of c.chain) {
     const key = keyOf(r.event, r.tier || null), inh = key !== own;
     const chips = r.presets.map((p, pos) => {
       const chip = sceneChip(p, true);
-      sceneDrag(chip, { from: 'row', ev: key, pos, copy: inh });
+      sceneDrag(chip, { from: 'row', ev: key, pos, copy: inh, cell: [ev, t] });
       return chip;
     });
     if (!inh && r.add) el.append(h('span', 'addm', '+'));
-    el.append(inh ? h('span', 'inh', ...chips) : h('span', 'own', ...chips));
+    el.append(h('span', inh ? 'inh' : 'own', ...chips));
   }
-  if (c.rowFrom) el.append(h('span', 'from', 'from ' + fromName(c.rowFrom)));
-  else if (c.chain.length > 1) el.append(h('span', 'from', 'adds to ' + fromName(keyOf(c.chain[c.chain.length - 2].event, c.chain[c.chain.length - 2].tier || null))));
+  if (c.rowFrom) el.append(from(c.rowFrom, 'from'));
+  else if (c.chain.length > 1) { const p = c.chain[c.chain.length - 2]; el.append(from(keyOf(p.event, p.tier || null), 'adds to')); }
   if (tiers && show) {
-    for (const { i, from } of c.moves) {
+    for (const { i, from: f } of c.moves) {
       const chip = moveChip(show.auto.moves[i], (live >> i) & 1);
-      if (from) chip.classList.add('inh');
+      if (f) chip.classList.add('inh');
       el.append(chip);
     }
-    const mf = [...new Set(c.moves.filter((m) => m.from).map((m) => m.from))];
-    if (mf.length) el.append(h('span', 'from', 'moves from ' + mf.map(fromName).join(', ')));
+    for (const k of new Set(c.moves.filter((m) => m.from).map((m) => m.from))) el.append(from(k, 'moves from'));
   }
-  if (!c.chain.length && !c.dark && !(tiers && c.moves.length)) el.append(h('span', 'from', t ? 'empty' : 'no scene'));
-  // A click only selects the cell. A preset goes into a cell by a drag, or by a tap on the row of the editor.
+  if (!c.chain.length && !c.dark && !(tiers && c.moves.length)) el.append(h('span', 'from', 'nothing plays'));
   el.addEventListener('click', () => selectCell(ev, t));
+  onKey(el, () => selectCell(ev, t));
   return el;
 }
 
-/** The table: the phrases × the tiers, the moves without a phrase and the rows on top. */
+/** Enter and Space run the click of an element that is not a button. */
+function onKey(el, f) {
+  el.addEventListener('keydown', (e) => { if (e.target === el && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); f(); } });
+}
+
+// A narrow screen shows one tier column at a time.
+const narrow = matchMedia('(max-width:700px)');
+let narrowCol = 'groove';
+narrow.addEventListener('change', () => renderRules());
+
+/** The table: the phrases × the tiers, then the rows of the other events. */
 function renderRules() {
   const box = $('rules');
   if (!scenes || !box) return;
@@ -1961,20 +2064,19 @@ function renderRules() {
   const tiers = tiersOn(), sc = status && status.scene, au = status && status.auto;
   if (!tiers && (selCell.tier || !selCell.ev)) selCell = { ev: selCell.ev || 'drop', tier: null };
   if (show) show.auto.colors.forEach((c, i) => document.documentElement.style.setProperty('--tc' + i, rgbHex(c)));
-  const cols = tiers ? [...TIER_KEYS, null] : [null];
+  const all = tiers ? [...TIER_KEYS, null] : [null];
+  const cols = tiers && narrow.matches ? [narrowCol] : all;
   box.style.setProperty('--cols', cols.length);
-  const out = [h('div')];
+  const out = [];
+  if (cols.length < all.length) {
+    const pick = h('div', 'tierpick', seg(all.map((t) => [t, tierName(t)]), narrowCol, (t) => { narrowCol = t; renderRules(); }));
+    out.push(pick);
+  }
+  out.push(h('div'));
   for (const t of cols) {
-    if (!t) { out.push(h('div', 'th', 'Every tier', h('small', null, tiers ? 'when the tier has no rule' : 'the rows of Manual rules'))); continue; }
+    if (!t) { out.push(h('div', 'th', 'Any tier', h('small', null, tiers ? 'when no tier rule matches · console only' : 'Manual rules have no tiers'))); continue; }
     const i = TIER_KEYS.indexOf(t), th = h('div', 'th', TIERS[i][0], h('small', null, TIERS[i][1]));
     th.style.setProperty('--tc', 'var(--tc' + i + ')');
-    const c = h('input');
-    c.type = 'color';
-    c.value = rgbHex(show.auto.colors[i]);
-    c.title = 'The colour of the tier.';
-    c.addEventListener('input', () => showEdit(() => { show.auto.colors[i] = hexRgb(c.value); }, false));
-    c.addEventListener('change', renderRules);
-    th.append(c);
     out.push(th);
   }
   const nowKey = sc && sc.row ? keyOf(sc.src || sc.row, sc.tier) : null, live = (au && au.moves) || 0;
@@ -1985,117 +2087,209 @@ function renderRules() {
     const col = tiers && au && au.on ? au.tier : null;
     nowCell = ruleCell(sc.row, col).leafKey === nowKey ? keyOf(sc.row, col) : nowKey;
   }
-  // The tree: Any phrase, then each family with its phrases.
+  // The selected cell numbers the cells of its search, and marks the cells that play.
+  const path = { keys: [], win: new Set() };
+  if (isTree(selCell.ev)) {
+    const c = ruleCell(selCell.ev, selCell.tier);
+    path.keys = searchPath(selCell.ev, selCell.tier);
+    for (const r of c.chain) path.win.add(keyOf(r.event, r.tier || null));
+    if (c.dark) path.win.add(c.dark);
+  }
   const line = (ev, label, sub, cls) => {
     out.push(h('div', 'rh ' + cls, label, h('small', null, sub)));
-    for (const t of cols) out.push(ruleCellView(ev, t, tiers, nowCell, live));
+    for (const t of cols) out.push(ruleCellView(ev, t, tiers, nowCell, live, path));
   };
-  line('any', 'Any phrase', 'when the phrase has no rule', 'node');
+  line('any', 'Any phrase', 'when no phrase rule matches', 'node');
   const names = Object.fromEntries(SCENE_GROUPS[0][3].map(([e, l, sub]) => [e, [l, sub]]));
+  // Body has one phrase, Groove, so its row shows only when it has a rule.
+  const bodyUsed = selCell.ev === 'body' || scenes.rows.some((r) => r.event === 'body') || !!(show && show.auto.moves.some((m) => m.phrase === 'body'));
   for (const [fam, label, sub, kids] of FAMILIES) {
-    line(fam, label, sub, 'node');
-    for (const ev of kids) line(ev, names[ev][0], names[ev][1], 'child');
+    const shown = fam !== 'body' || bodyUsed;
+    if (shown) line(fam, label, sub, 'node');
+    for (const ev of kids) line(ev, names[ev][0], names[ev][1], shown ? 'child' : 'solo');
   }
-  const top = h('div', 'rc span');
-  top.title = SCENE_GROUPS[1][1];
-  for (const [ev, label] of SCENE_GROUPS[1][3]) {
-    const r = sceneRow(ev), g = h('span', 'topev' + (selCell.ev === ev ? ' sel' : ''), h('b', null, label), ...r.presets.map((p, pos) => {
-      const chip = sceneChip(p, true);
-      sceneDrag(chip, { from: 'row', ev, pos });
-      return chip;
-    }));
-    if (nowKey === ev) g.append(h('span', 'badge', 'NOW'));
-    g.dataset.ev = ev;
-    g.addEventListener('click', (e) => { e.stopPropagation(); selectCell(ev, null); });
-    top.append(g);
+  // The events that are not phrases: the rhythm rows play on top, the others play in every tier.
+  for (const [name, note, cap, events] of SCENE_GROUPS.slice(1)) {
+    if (cap && caps && !caps.has(cap)) continue;
+    const top = h('div', 'rc span');
+    top.title = note;
+    for (const [ev, label] of events) {
+      const r = sceneRow(ev), g = h('span', 'topev' + (selCell.ev === ev ? ' sel' : ''), h('b', null, label), ...r.presets.map((p, pos) => {
+        const chip = sceneChip(p, true);
+        sceneDrag(chip, { from: 'row', ev, pos, cell: [ev, null] });
+        return chip;
+      }));
+      if (nowKey === ev) g.append(h('span', 'badge', 'NOW'));
+      g.dataset.ev = ev;
+      g.tabIndex = 0;
+      g.addEventListener('click', (e) => { e.stopPropagation(); selectCell(ev, null); });
+      onKey(g, () => selectCell(ev, null));
+      top.append(g);
+    }
+    out.push(h('div', 'rh', name, h('small', null, name === 'Rhythm' ? 'on top of the phrase' : 'in every tier')), top);
   }
-  out.push(h('div', 'rh', 'On top', h('small', null, 'every tier')), top);
   box.replaceChildren(...out);
+  renderRuleLegend(tiers);
   renderTimeline();
 }
 
-/** Copies the parts that a cell takes from another cell into the cell itself. */
-function ruleMake(ev, tier, c) {
+/** The legend under the table, and the colours of the tiers. */
+function renderRuleLegend(tiers) {
+  const el = $('rulelegend');
+  if (!el) return;
+  const parts = [h('span', null, h('i', 'lg mine'), ' own rule'),
+    h('span', null, h('i', 'lg inh'), ' from another cell: ↑ a row above, ← → another tier'),
+    h('span', null, h('b', 'addm', '+'), ' adds to the rule it finds next'),
+    h('span', null, h('span', 'dark own', 'none'), ' stops the search'),
+    h('span', null, h('span', 'step win', '1'), ' the search of the selected cell'),
+    h('span', null, h('span', 'badge', 'NOW'), ' plays now')];
+  if (tiers && show) {
+    // A move with "Colour: from tier" takes the colour of its tier.
+    parts.push(h('span', null, 'Tier colours ', ...TIER_KEYS.map((t, i) => {
+      const c = h('input');
+      c.type = 'color';
+      c.value = rgbHex(show.auto.colors[i]);
+      c.title = 'The colour of ' + tierName(t) + '. A light move with "Colour: from tier" uses it.';
+      c.ariaLabel = c.title;
+      c.addEventListener('input', () => showEdit(() => { show.auto.colors[i] = hexRgb(c.value); }, false));
+      c.addEventListener('change', renderRules);
+      return c;
+    })));
+  }
+  el.replaceChildren(...parts);
+}
+
+/** Copies a part that a cell takes from another cell into the cell itself: 'console' or 'moves'. */
+function ruleMake(ev, tier, c, part) {
   const ti = TIER_KEYS.indexOf(tier), inh = c.moves.filter((m) => m.from);
-  if (show && inh.length) {
+  if (part === 'moves' && show && inh.length) {
     if (show.auto.moves.length + inh.length > 32) return toast('The autopilot has at most 32 moves.');
-    showEdit(() => show.auto.moves.push(...inh.map(({ i }) => {
+    showDrop('Light moves copied', () => show.auto.moves.push(...inh.map(({ i }) => {
       const m = Object.assign(JSON.parse(JSON.stringify(show.auto.moves[i])), { spot: TIERS[ti][2] });
       if (ev && ev !== 'any') m.phrase = ev; else delete m.phrase;
       return m;
     })));
   }
-  if (c.dark && !c.row) sceneEdit(keyOf(ev, tier), (r) => { r.none = true; });
+  if (part !== 'console') return;
+  if (c.dark && !c.row) sceneUndo('Rule copied', () => sceneEdit(keyOf(ev, tier), (r) => { r.none = true; }));
   if (c.row && c.rowFrom) {
     const src = c.row, holds = c.chain.flatMap((r) => alignHolds(r).holds);
-    sceneEdit(keyOf(ev, tier), (r) => {
+    sceneUndo('Rule copied', () => sceneEdit(keyOf(ev, tier), (r) => {
       r.presets = c.presets.slice();
       r.holds = holds;
       r.add = false;
       Object.assign(r, { advance: src.advance, order: src.order, gate: src.gate, decay: Object.assign({}, src.decay) });
-    });
+    }));
   }
 }
 
-/** The editor of the selected cell: the console scene and the box moves. */
+// The mode that the editor shows for a cell without its own row: Replace or + Add. It is not saved.
+const modePick = {};
+
+/** Adds presets to the row of a key. A new row of a cell that inherits adds to what it inherits. */
+function cellAdd(key, list, hold = 0) {
+  const [ev, tier] = keySplit(key), r = sceneRow(key);
+  if (!scenes.rows.includes(r) && isTree(ev)) r.add = modePick[key] ? modePick[key] === 'add' : ruleCell(ev, tier).chain.length > 0;
+  sceneEdit(key, (x) => rowAdd(x, list, hold));
+}
+
+/** The presets of the editor: a click adds one to the rule, and ▶ tests it. */
+function editorPalette(key) {
+  const all = [...Array(scenes.count).keys(), ...scenes.extra.map((_, k) => EXTRA_BASE + k)];
+  return h('div', 'edpal', ...all.map((i) => {
+    const c = sceneChip(i, true);
+    c.title = 'Add to this rule.';
+    c.tabIndex = 0;
+    c.addEventListener('click', () => cellAdd(key, [i]));
+    onKey(c, () => cellAdd(key, [i]));
+    const t = h('button', 'play', '▶');
+    t.title = t.ariaLabel = 'Test ' + ((i >= EXTRA_BASE ? scenes.extra[i - EXTRA_BASE].label : scenes.labels[i]) || 'preset ' + (i + 1));
+    t.addEventListener('click', () => send({ type: 'scene_test', preset: i }));
+    return h('span', 'pp', c, t);
+  }));
+}
+
+/** The editor of the selected cell: the console scene and the light moves. */
 function renderRuleEditor() {
   const box = $('ruled');
   if (!scenes || !box) return;
-  const { ev, tier } = selCell, tiers = tiersOn(), c = ruleCell(ev, tier);
+  const { ev, tier } = selCell, tiers = tiersOn(), c = ruleCell(ev, tier), key = keyOf(ev, tier);
   if (ruledKey) sceneRowEls.delete(ruledKey);
   ruledKey = null;
-  const tag = h('span', 'tier', tierName(tier).toUpperCase());
+  const tag = h('span', 'tier', tierName(tier));
   if (tier) tag.style.setProperty('--tc', 'var(--tc' + TIER_KEYS.indexOf(tier) + ')');
-  const test = h('button', null, 'Test 8 bars');
-  test.title = 'Plays the first console scene and the first box move of this rule.';
+  const test = h('button', null, '▶ Test');
+  test.title = 'Sends the first console scene of this rule and plays its first light move for 8 bars. The console scene stays until the next rule fires.';
   test.disabled = !c.row && !c.moves.length;
   test.addEventListener('click', () => {
     if (c.row) send({ type: 'scene_test', preset: c.presets[0] });
     if (c.moves.length) send({ type: 'auto_try', move: c.moves[0].i });
   });
-  const parts = [h('div', 'rhead', h('b', null, 'Rule · ' + evName(ev) + ' at'), tag, test),
-    h('div', 'banner', 'This rule plays on every track.')];
-  const inh = c.rowFrom || (c.dark && c.dark !== keyOf(ev, tier) && c.dark) || (c.moves.find((m) => m.from) || {}).from;
-  if (ev && inh) {
-    const edit = h('button', null, 'Edit the ' + fromName(inh) + ' rule');
-    edit.addEventListener('click', () => selectCell(...keySplit(inh)));
-    const make = h('button', null, 'Make a rule for ' + fromName(keyOf(ev, tier)));
-    make.title = 'Copies the parts from the other rule into this rule.';
-    make.addEventListener('click', () => ruleMake(ev, tier, c));
-    parts.push(h('div', 'banner', 'Parts of this rule come from the ' + fromName(inh) + ' rule.', h('div', 'btns', edit, make)));
+  const parts = [h('div', 'rhead', h('b', null, evName(ev)), tag, test)];
+  // One line for each part that comes from another cell.
+  const src = (label, from, part) => {
+    const edit = h('button', null, 'Edit there');
+    edit.addEventListener('click', () => selectCell(...keySplit(from)));
+    const copy = h('button', null, 'Copy here');
+    copy.title = 'Copies the part into this cell, so that you can change it here.';
+    copy.addEventListener('click', () => ruleMake(ev, tier, c, part));
+    return h('div', 'srcline', h('span', null, label + ' ← ', h('b', null, fromName(from))), edit, copy);
+  };
+  const lines = [];
+  const conFrom = c.rowFrom || (c.dark && c.dark !== key ? c.dark : null);
+  if (isTree(ev) && conFrom) lines.push(src('Console scene', conFrom, 'console'));
+  if (tiers) for (const k of new Set(c.moves.filter((m) => m.from).map((m) => m.from))) lines.push(src('Light moves', k, 'moves'));
+  if (lines.length) parts.push(h('div', 'banner', ...lines));
+  const r = sceneRow(key), has = scenes.rows.includes(r);
+  parts.push(h('div', 'lbl', 'Console scene'));
+  let mode = r.none ? 'none' : has ? (r.add ? 'add' : 'replace') : (modePick[key] || null);
+  if (isTree(ev)) {
+    mode = mode || 'inherit';
+    const path = searchPath(ev, tier).slice(1).map(fromName), next = path.slice(0, 3).concat(path.length > 3 ? ['…'] : []);
+    const top = ev === 'any' && !tier;
+    const pickMode = (v) => {
+      if (v === mode) return;
+      if (v === 'inherit') {
+        delete modePick[key];
+        if (has) sceneUndo('The rule of ' + fromName(key) + ' is gone', () => sceneEdit(key, (x) => { x.presets = []; x.holds = []; x.none = false; x.add = false; }));
+        else renderScenes();
+        return;
+      }
+      if (v === 'none') { delete modePick[key]; sceneUndo(fromName(key) + ' plays no console scene', () => sceneEdit(key, (x) => { x.none = true; })); return; }
+      modePick[key] = v;
+      sceneEdit(key, (x) => { x.add = v === 'add'; x.none = false; });
+    };
+    const modes = [['inherit', 'Inherit'], ['replace', 'Replace'], ['add', '+ Add'], ['none', 'None']];
+    const s = seg(modes.map(([v, l]) => [v, l]), mode, pickMode);
+    if (top) s.children[2].disabled = true; // nothing comes after Any phrase · Any tier
+    const help = {
+      inherit: top ? 'No rule: no console scene plays.' : 'No own rule. The cell plays the first rule that it finds: ' + next.join(' → ') + '.',
+      replace: 'Its own presets play. The search stops here.',
+      add: 'It plays the rule that the search finds next' + (next.length ? ' (' + next[0] + ' first)' : '') + ', then its own presets.',
+      none: 'No console scene. The phrase ends the held scene, and the search stops here. The light moves still play.',
+    }[mode];
+    parts.push(h('div', 'inhrow', s), h('div', 'help', help));
   }
-  if (ev) {
-    const key = keyOf(ev, tier), r = sceneRow(key);
-    parts.push(h('div', 'lbl', 'Console scene'));
-    if (isTree(ev)) {
-      // Replace, add to the parent rule, or stop the fallback.
-      const mode = r.none ? 'none' : r.add ? 'add' : 'replace';
-      const seg = h('span', 'seg', ...[['replace', 'Replace'], ['add', '+ Add'], ['none', 'None']].map(([v, l]) => {
-        const b = h('button', v === mode ? 'on' : null, l);
-        b.addEventListener('click', () => sceneEdit(key, (x) => { x.add = v === 'add'; x.none = v === 'none'; }));
-        return b;
-      }));
-      const help = { replace: 'The presets of this rule replace the rule above it in the tree.',
-        add: 'This rule plays the rule above it in the tree, then its own presets.',
-        none: 'No console scene. The phrase ends the held scene, and the rules above it do not play.' }[mode];
-      parts.push(h('div', 'inhrow', seg, h('span', 'from', help)));
-    }
-    const above = c.chain.filter((x) => x !== r);
-    if (above.length && !r.none) parts.push(h('div', 'inhrow', h('span', 'inh', ...above.flatMap((x) => x.presets.map((p) => sceneChip(p, true)))),
-      h('span', 'from', (r.add && r.presets.length ? 'then these · from ' : 'from ') + fromName(c.rowFrom || keyOf(above[above.length - 1].event, above[above.length - 1].tier || null)))));
+  const above = c.chain.filter((x) => x !== r);
+  if (above.length && mode !== 'none' && mode !== 'replace') {
+    parts.push(h('div', 'inhrow', h('span', 'help', mode === 'add' ? 'Plays first:' : 'Plays:'),
+      h('span', 'inh', ...above.flatMap((x) => x.presets.map((p) => sceneChip(p, true))))));
+  }
+  if (mode !== 'none' && mode !== 'inherit') {
     ruledKey = key;
-    if (!r.none) parts.push(h('div', 'slots', ...sceneRowView(ruledKey, evName(ev), '')));
+    parts.push(h('div', 'slots', ...sceneRowView(ruledKey, evName(ev), '')));
   }
-  if (tiers && tier && show && (!ev || isTree(ev))) {
+  if (mode !== 'none') parts.push(h('div', 'help', mode === 'inherit' ? 'Click a preset to make a rule here:' : 'Click a preset to add it:'), editorPalette(key));
+  if (tiers && tier && show && isTree(ev)) {
     const s = (status && status.auto) || {}, list = h('div', 'aprow');
     for (const { i, from } of c.moves) {
-      const card = apCard(show.auto.moves[i], i, false, (s.moves >> i) & 1);
+      const card = apCard(show.auto.moves[i], i, (s.moves >> i) & 1);
       if (from) card.append(h('span', 'from', 'from ' + fromName(from)));
       list.append(card);
     }
-    list.append(apAdd('+ target · effect', () => apNewMove(TIERS[TIER_KEYS.indexOf(tier)][2], ev === 'any' ? null : ev)));
-    parts.push(h('div', 'lbl', ev ? 'Box adds on top' : 'Box moves for each phrase of ' + tierName(tier)), list);
-  }
+    list.append(apAdd('+ Light move', () => apNewMove(TIERS[TIER_KEYS.indexOf(tier)][2], ev === 'any' ? null : ev)));
+    parts.push(h('div', 'lbl', 'Light moves'), list);
+  } else if (tiers && isTree(ev)) parts.push(h('div', 'help', 'A light move belongs to a tier. Select a Calm, Mid or Peak cell to add one.'));
   box.replaceChildren(...parts);
   if (status) renderSceneLive(status.scene);
 }
@@ -2207,13 +2401,15 @@ function tlLanes(blocks, x, tiers, energy, mic) {
     p.style.setProperty('--pc', PHRASE_COLOURS[b.ev.toUpperCase()] || '#555');
     return p;
   });
-  if (tiers) lay(L.tr, (b) => (b.ev && b.t) || null, (b) => {
-    const e = h('div', 'blk tr', tierName(b.t));
+  // A tier after the playhead is a forecast, so it is hatched.
+  if (tiers) lay(L.tr, (b) => (b.ev && b.t ? b.t + (b.fut ? '~' : '') : null), (b) => {
+    const e = h('div', 'blk tr' + (b.fut ? ' fc' : ''), tierName(b.t));
+    if (b.fut) e.title = 'forecast';
     e.style.setProperty('--tc', 'var(--tc' + TIER_KEYS.indexOf(b.t) + ')');
     return e;
   });
-  lay(L.cs, (b) => (b.ev ? (b.c.presets.length ? b.c.presets.join() : b.c.dark ? 'x' : '-') : null),
-    (b) => h('div', 'blk cs', ...(b.c.presets.length ? [sceneChip(b.c.presets[0], true), b.c.presets.length > 1 && h('small', null, '+' + (b.c.presets.length - 1))]
+  lay(L.cs, (b) => (b.ev ? (b.c.rowFrom ? '^' : '') + (b.c.presets.length ? b.c.presets.join() : b.c.dark ? 'x' : '-') : null),
+    (b) => h('div', 'blk cs' + (b.c.rowFrom ? ' inh' : ''), ...(b.c.presets.length ? [sceneChip(b.c.presets[0], true), b.c.presets.length > 1 && h('small', null, '+' + (b.c.presets.length - 1))]
       : [h('span', 'from', b.c.dark ? 'none' : '—')])));
   if (tiers && show) lay(L.bx, (b) => (b.ev ? b.c.moves.map((m) => m.i).join() : null),
     (b) => h('div', 'blk bx', ...b.c.moves.map(({ i }) => moveChip(show.auto.moves[i], 0))));
@@ -2223,10 +2419,12 @@ function tlLanes(blocks, x, tiers, energy, mic) {
     const pts = energy.map(([t, v]) => x(t).toFixed(2) + ',' + (100 - v / 255 * 100).toFixed(1)).join(' ');
     en.innerHTML = '<svg viewBox="0 0 100 100" preserveAspectRatio="none"><polygon points="' + x(energy[0][0]).toFixed(2) + ',100 ' + pts + ' ' + x(energy[energy.length - 1][0]).toFixed(2) + ',100"/><polyline points="' + pts + '"/></svg>';
   }
-  const rows = [['Energy', mic ? 'spot tonight' : 'of the track', en]];
-  if (tiers) rows.push(['Tier', mic ? 'tonight' : 'forecast', L.tr]);
-  rows.push(['Phrase', mic ? 'mic' : blocks.some((b) => b.guess) ? 'guess' : 'rekordbox', L.ph], ['Console scene', 'MIDI notes', L.cs]);
-  if (tiers && show) rows.push(['Box adds', 'DMX moves', L.bx]);
+  // A narrow screen shows only the tier and the phrase.
+  const all = !narrow.matches, rows = all ? [['Energy', mic ? 'spot tonight' : 'of the track', en]] : [];
+  if (tiers) rows.push(['Tier', mic ? 'tonight' : 'hatched: forecast', L.tr]);
+  rows.push(['Phrase', mic ? 'mic' : blocks.some((b) => b.guess) ? 'guess' : 'rekordbox', L.ph]);
+  if (all) rows.push(['Console scene', 'MIDI notes', L.cs]);
+  if (all && tiers && show) rows.push(['Light moves', 'DMX', L.bx]);
   // The overlay of the playhead takes column 2 of each row, so each row gets its place.
   const grid = h('div', 'tlgrid', ...rows.flatMap(([a, b, l], i) => {
     const n = h('div', 'ln', a, h('small', null, b));
@@ -2247,7 +2445,7 @@ function renderMicTimeline(box, tiers) {
   const last = micHist[micHist.length - 1];
   if (!last || now - last.t >= 1000) micHist.push({ t: now, phrase: sc.phrase || null, tier: au.tier || null, spot: au.spot });
   while (micHist.length && micHist[0].t < now - span) micHist.shift();
-  const key = 'mic|' + tiers + '|' + rulesVer + '|' + micHist.length + '|' + (micHist[micHist.length - 1] || {}).t + '|' + JSON.stringify(selCell);
+  const key = 'mic|' + narrow.matches + '|' + tiers + '|' + rulesVer + '|' + micHist.length + '|' + (micHist[micHist.length - 1] || {}).t + '|' + JSON.stringify(selCell);
   if (key === tlKey) return;
   tlKey = key;
   const x = (t) => Math.max(0, 85 - (now - t) / span * 85);
@@ -2268,9 +2466,8 @@ function renderMicTimeline(box, tiers) {
 }
 
 // The sticky rule editor sits under the sticky live strip.
-new ResizeObserver(() => document.documentElement.style.setProperty('--liveh',
-  Math.max(...[...document.querySelectorAll('.live')].map((e) => e.offsetHeight)) + 'px'))
-  .observe(document.getElementById('live'));
+new ResizeObserver(() => document.documentElement.style.setProperty('--liveh', $('top').offsetHeight + 'px'))
+  .observe(document.getElementById('top'));
 
 function renderTimeline() {
   const box = $('tl');
@@ -2291,13 +2488,13 @@ function renderTimeline() {
   const other = decks.find((x) => x.num !== d.num && x.wave != null), ow = other && waves.get(other.num);
   const cur = list.findIndex((p) => ph >= p.start && ph < p.end);
   const sc = status.scene || {};
-  const key = [d.num, w && w.id, list.length, !!(w && w.energy), len, tiers, rulesVer, trs.join(), cur, JSON.stringify(selCell), sc.row, sc.tier, au && au.moves,
+  const key = [narrow.matches, d.num, w && w.id, list.length, !!(w && w.energy), len, tiers, rulesVer, trs.join(), cur, JSON.stringify(selCell), sc.row, sc.tier, au && au.moves,
     other && other.num, ow && ow.id, ow && ow.phrases.length, ow && !!ow.energy, au && au.pinned, decks.map((x) => x.num + ':' + x.master + x.playing).join()].join('|');
   if (key !== tlKey && len) {
     tlKey = key;
     const x = (ms) => Math.max(0, Math.min(len, ms)) / len * 100;
     const now = d.master && d.playing;
-    const blocks = list.map((p, i) => ({ ev: PHRASES.includes(p.ev) ? p.ev : null, tier: trs[i], start: p.start, end: p.end, past: ph != null && p.end <= ph, guess, now: now && i === cur }));
+    const blocks = list.map((p, i) => ({ ev: PHRASES.includes(p.ev) ? p.ev : null, tier: trs[i], start: p.start, end: p.end, past: ph != null && p.end <= ph, guess, now: now && i === cur, fut: !(now && i <= cur) }));
     const energy = w.energy ? Array.from(w.energy, (v, i) => [(i + 0.5) / w.energy.length * len, v]) : null;
     const { grid } = tlLanes(blocks, x, tiers, energy);
     const btns = decks.filter((x) => x.wave != null).map((x) => {
@@ -2339,7 +2536,8 @@ function renderTimeline() {
 function sceneDrag(chip, src) {
   chip.addEventListener('pointerdown', (down) => {
     if (down.button !== 0) return;
-    let ghost = null, target = null;
+    let ghost = null, target = null, vy = 0, raf = 0;
+    const roll = () => { if (!vy) { raf = 0; return; } scrollBy(0, vy); raf = requestAnimationFrame(roll); };
     const move = (e) => {
       if (!ghost && Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) < 6) return;
       if (!ghost) {
@@ -2353,6 +2551,8 @@ function sceneDrag(chip, src) {
       ghost.classList.toggle('copy', src.from !== 'palette' && (!!src.copy || e.shiftKey));
       ghost.style.left = (e.clientX + 8) + 'px';
       ghost.style.top = (e.clientY + 8) + 'px';
+      vy = e.clientY < 48 ? -14 : e.clientY > innerHeight - 48 ? 14 : 0;
+      if (vy && !raf) raf = requestAnimationFrame(roll);
       const t = document.elementFromPoint(e.clientX, e.clientY);
       const d = t && t.closest('[data-ev]');
       if (target !== d) { if (target) target.classList.remove('target'); target = d; if (d) d.classList.add('target'); }
@@ -2361,6 +2561,7 @@ function sceneDrag(chip, src) {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
       window.removeEventListener('pointercancel', up);
+      vy = 0;
       if (target) target.classList.remove('target');
       if (!ghost) { if (e.type === 'pointerup') sceneClick(src, e); return; }
       ghost.remove();
@@ -2372,20 +2573,9 @@ function sceneDrag(chip, src) {
   });
 }
 
-function sceneRename(i) {
-  const x = i >= EXTRA_BASE ? scenes.extra[i - EXTRA_BASE] : null;
-  const name = prompt(x ? 'Name of note ' + x.note : 'Name of preset ' + (i + 1), x ? x.label : scenes.labels[i] || '');
-  if (name === null) return;
-  if (x) { x.label = name.trim().slice(0, 12); sceneSave(); return; }
-  while (scenes.labels.length <= i) scenes.labels.push('');
-  scenes.labels[i] = name.trim().slice(0, 12);
-  sceneSave();
-}
-
-// A click rebuilds the palette, so the browser sees no "dblclick". The page finds it itself.
-let sceneLastClick = null;
-
 function sceneClick(src, e) {
+  // A chip in the table selects its cell. A chip in the editor opens its hold.
+  if (src.cell) { selectCell(...src.cell); return; }
   if (src.from === 'row') {
     const same = holdPop && holdPop.ev === src.ev && holdPop.pos === src.pos;
     holdPop = same ? null : { ev: src.ev, pos: src.pos };
@@ -2394,13 +2584,6 @@ function sceneClick(src, e) {
   }
   if (src.from !== 'palette') return;
   const i = src.idx;
-  const now = Date.now();
-  if (!e.shiftKey && sceneLastClick && sceneLastClick.i === i && now - sceneLastClick.t < 400) {
-    sceneLastClick = null;
-    sceneRename(i);
-    return;
-  }
-  sceneLastClick = { i, t: now };
   if (e.shiftKey && sceneAnchor !== null && (sceneAnchor < EXTRA_BASE) === (i < EXTRA_BASE)) {
     sceneSel.clear();
     for (let k = Math.min(sceneAnchor, i); k <= Math.max(sceneAnchor, i); k++) sceneSel.add(k);
@@ -2410,19 +2593,19 @@ function sceneClick(src, e) {
   } else {
     sceneSel = new Set(sceneSel.size === 1 && sceneSel.has(i) ? [] : [i]);
     sceneAnchor = i;
-    send({ type: 'scene_test', preset: i });
   }
   renderScenes();
 }
 
 function sceneDrop(src, target, e) {
   const to = target && target.dataset.ev;
+  // A drop outside a cell changes nothing. The × of a preset in the editor removes it.
+  if (!to) return;
   if (src.from === 'palette') {
-    if (!to) return;
     sceneSel.clear();
     const [ev, tier] = keySplit(to);
     selCell = { ev, tier };
-    sceneEdit(to, (r) => rowAdd(r, src.presets));
+    cellAdd(to, src.presets);
     return;
   }
   const preset = sceneRow(src.ev).presets[src.pos];
@@ -2444,9 +2627,9 @@ function sceneDrop(src, target, e) {
     });
     return;
   }
-  // A chip that leaves its row moves to the other row, or goes away when it lands outside a row.
+  // A chip that leaves its row moves to the other row.
   if (!copy) sceneEdit(src.ev, (r) => rowRemove(r, src.pos));
-  if (to) sceneEdit(to, (r) => rowAdd(r, [preset], hold));
+  cellAdd(to, [preset], hold);
 }
 
 // A click outside the hold popover, or Escape, closes it. A click on a row chip toggles it.
@@ -2465,8 +2648,7 @@ for (const [id, min, max, apply] of [
   const commit = () => {
     const v = parseInt(input.value, 10);
     if (!scenes || Number.isNaN(v)) return;
-    apply(Math.min(max, Math.max(min, v)));
-    sceneSave();
+    sceneUndo('Console scenes changed', () => { apply(Math.min(max, Math.max(min, v))); sceneSave(); });
   };
   input.addEventListener('change', commit);
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') input.blur(); });
@@ -2555,12 +2737,13 @@ function showEdit(f, redraw = true) {
 }
 
 /** Runs an edit like showEdit. The toast offers to undo it until the show changes its source. */
-function showDrop(text, f) {
+function showDrop(text, f, scenesBefore) {
   const before = JSON.stringify(show);
   showEdit(f);
   const after = show;
   toast(text, () => {
     if (show !== after) return;
+    if (scenesBefore) { scenes = JSON.parse(scenesBefore); sceneSave(); }
     show = JSON.parse(before);
     apFix(show);
     apFormState = null;
@@ -2599,12 +2782,15 @@ function textIn(value, title, onSet) {
 
 const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
 
-/** Marks a light as a lighting console. The autopilot scales its light channels. */
+/** Marks a desk light: the desk sets its level, and the autopilot scales it. */
 function consoleToggle(f) {
-  const b = h('button', f.console ? 'on' : null, 'console');
-  b.title = 'This light is a lighting console, not a light of the box.';
-  b.addEventListener('click', () => showEdit(() => { if (f.console) delete f.console; else f.console = true; }));
-  return h('span', 'seg', b);
+  const c = h('input');
+  c.type = 'checkbox';
+  c.checked = !!f.console;
+  c.addEventListener('change', () => showEdit(() => { if (f.console) delete f.console; else f.console = true; }));
+  const l = h('label', 'deskl', c, 'Desk light');
+  l.title = 'The desk sets the level of this light through DMX IN, Art-Net or sACN. The box scales that level: the build dip and the blackout reach it. Give the light its real channels.';
+  return l;
 }
 
 /** The channel words of the patch card. A number from 0 to 255 is a channel with a fixed value. */
@@ -2636,14 +2822,14 @@ function renderLights() {
   $('ltpack').hidden = !show.fixtures.some((_, i) => addressBad(i));
   const patch = show.fixtures.map((f, i) => {
     const t = ftype(f);
-    const types = Object.keys(FIXTURE_TYPES).map((k) => [k, k.replace('_', ' ')]);
+    const types = Object.keys(FIXTURE_TYPES).map((k) => [k, k.replaceAll('_', ' ')]);
     if (t === 'custom') types.push(['custom', 'custom']);
     const bad = addressBad(i);
     const range = h('span', 'rng' + (bad ? ' bad' : ''), 'DMX ' + f.address + (chanLen(f) > 1 ? '–' + (f.address + chanLen(f) - 1) : ''));
     const adr = numIn(1, 512, f.address, 'The first DMX channel, 1 to 512.', (v) => { f.address = v; renderLights(); });
     adr.classList.toggle('bad', bad);
     const del = h('button', null, '×');
-    del.title = 'Remove this light.';
+    del.title = del.ariaLabel = 'Remove ' + (f.name || 'this light');
     del.addEventListener('click', () => showDrop((f.name || 'Light') + ' removed', () => {
       show.fixtures.splice(i, 1);
       apRetarget('fixture', i);
@@ -2657,11 +2843,11 @@ function renderLights() {
       h('div', 'line', chanIn(f)),
       f.ofl && h('div', 'line', h('span', null, 'OFL ' + f.ofl.replace('#', ' · '))));
   });
-  $('ltpatch').replaceChildren(...patch);
+  $('ltpatch').replaceChildren(...(patch.length ? patch : [h('span', 'hint', 'No lights yet. Add one with + Light or + From library.')]));
 
   $('ltgroups').replaceChildren(...show.groups.map((g, gi) => {
     const del = h('button', null, '×');
-    del.title = 'Remove this group.';
+    del.title = del.ariaLabel = 'Remove ' + (g.name || 'this group');
     del.addEventListener('click', () => showDrop((g.name || 'Group') + ' removed', () => {
       show.groups.splice(gi, 1);
       apRetarget('group', gi);
@@ -2678,8 +2864,10 @@ function renderLights() {
       }));
       return b;
     }));
-    return h('div', 'fxc', h('div', 'line', textIn(g.name, 'The name of the group.', (v) => { g.name = v; }), del), tg);
+    return h('div', 'fxc', h('div', 'line', textIn(g.name, 'The name of the group.', (v) => { g.name = v; }), del), show.fixtures.length ? tg : h('span', 'hint', 'Add a light first.'));
   }));
+  if (!show.groups.length) $('ltgroups').append(h('span', 'hint', show.fixtures.length ? 'A look and a light move use groups. Add one with + Group.' : 'Add a light first.'));
+  $('ltaddgr').disabled = !show.fixtures.length;
 
   renderPositions();
   renderLook();
@@ -2688,7 +2876,8 @@ function renderLights() {
   $('ltidle').replaceChildren(pick(withLook, idle === null ? '' : String(idle),
     (v) => showEdit(() => { show.idle = v === '' ? null : +v; })),
   ...(idle !== null && idle < scenes.count ? [sceneChip(idle, true)] : []),
-  h('span', 'hint', 'The look that plays when no scene plays. Only a preset with a look can be the idle look.'));
+  h('span', 'hint', withLook.length > 1 ? 'The look that plays when no scene plays. Only a preset with a box look can be the idle look.'
+    : 'No preset has a box look yet. Select a preset in Lights › Console scenes, then + Box look.'), withLook.length > 1 ? null : goLink('lights', 'Go to Lights'));
   set('stsum', '· ' + plural(show.fixtures.length, 'light', 'lights') + ' · ' + plural(show.groups.length, 'group', 'groups')
     + ' · idle look: ' + (idle === null ? 'none' : (idle + 1) + (scenes.labels[idle] ? ' ' + scenes.labels[idle] : '')));
   layerKey = '';
@@ -2696,11 +2885,12 @@ function renderLights() {
 }
 
 // ---- Autopilot: the box moves per energy tier ----
-const TIERS = [['Calm', 'bottom third of tonight', 17], ['Groove', 'middle of tonight', 57], ['Peak', 'top fifth of tonight', 90]];
+// The page names the tier groove "Mid", because Groove is also a phrase. The wire name stays.
+const TIERS = [['Calm', 'bottom third of tonight', 17], ['Mid', 'middle of tonight · Calm and Peak use it when empty', 57], ['Peak', 'top fifth of tonight', 90]];
 const MOVES = { pulse: ['◐', 'Pulse'], ramp: ['◢', 'Ramp'], sweep: ['↔', 'Sweep'], circle: ['○', 'Circle'], figure8: ['∞', 'Figure 8'], chase: ['⚡', 'Chase'], wave: ['∿', 'Wave'], strobe_burst: ['✸', 'Strobe burst'], blackout: ['●', 'Blackout'], hold: ['▬', 'Hold'] };
 const HALF_BEATS = [1, 2, 4, 8, 16, 32, 64];
 const AP_DROP = { blackout: 'half_bar', strobe_beats: 2, strobe_cooldown_s: 120, dip: 128 };
-let apKey = '', apDragging = false, apFormState = null;
+let apKey = '', apFormState = null;
 
 const apTier = (v) => (v < 34 ? 0 : v >= 80 ? 2 : 1); // the borders of auto.rs: Calm below 34, Peak from 80
 const apMove = (m) => MOVES[m.shape] || ['?', m.shape];
@@ -2721,6 +2911,7 @@ function apFix(s) {
 function apSeg(id, opts, cur, onPick) {
   $(id).replaceChildren(...opts.map(([v, t, tip]) => {
     const b = h('button', v === cur ? 'on' : null, t);
+    b.ariaPressed = String(v === cur);
     b.title = tip || '';
     b.addEventListener('click', () => onPick(v));
     return b;
@@ -2750,7 +2941,8 @@ function renderAutoLive() {
   set('nwspot', a ? String(a.spot) : '');
   for (const id of ['nwtier', 'lvtier']) $(id).style.setProperty('--tc', ti >= 0 ? 'var(--tc' + ti + ')' : 'var(--muted)');
   for (const id of ['nwmeter', 'lvmeter']) { $(id).hidden = !a; if (a) $(id).style.left = a.spot + '%'; }
-  set('nwnext', [a && a.pinned && 'pinned: ' + tierName(a.pinned), a && a.drop_in_beats != null && 'drop in ~' + Math.max(1, Math.round(a.drop_in_beats / 4)) + ' bars'].filter(Boolean).join(' · '));
+  set('nwnext', [a && a.pinned && 'pinned: ' + tierName(a.pinned), a && a.drop_in_beats != null && 'drop in ~' + Math.max(1, Math.round(a.drop_in_beats / 4)) + ' bars',
+    drvNow() !== 'auto' && 'the tier pins work in Autopilot'].filter(Boolean).join(' · '));
   // The chips change only with the scene or the moves.
   const p = sc && sc.row && sc.step != null ? ruleCell(sc.row, sc.lookup || null).presets[sc.step] : undefined;
   const k = [p, a && a.moves, show && JSON.stringify(show.auto.moves), JSON.stringify(scenes.labels)].join('|');
@@ -2768,49 +2960,17 @@ function renderAutoLive() {
   $('lvbx').replaceChildren(...bx());
 }
 
-/** Drags a move to a tier. A tap calls onTap. */
-function apDrag(el, item, onTap) {
-  el.addEventListener('pointerdown', (e) => {
-    if (e.button) return;
-    const x0 = e.clientX, y0 = e.clientY;
-    let ghost = null;
-    el.setPointerCapture(e.pointerId);
-    const move = (ev) => {
-      if (!apDragging && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 6) return;
-      apDragging = true;
-      if (!ghost) { ghost = el.cloneNode(true); ghost.classList.add('ghost'); document.body.append(ghost); }
-      ghost.style.left = ev.clientX + 8 + 'px';
-      ghost.style.top = ev.clientY + 8 + 'px';
-    };
-    const up = (ev) => {
-      for (const t of ['pointermove', 'pointerup', 'pointercancel']) el.removeEventListener(t, t === 'pointermove' ? move : up);
-      if (ghost) ghost.remove();
-      if (!apDragging) return ev.type === 'pointerup' && onTap();
-      apDragging = false;
-      const z = document.elementFromPoint(ev.clientX, ev.clientY);
-      const t = z && z.closest('[data-spot]');
-      const v = t ? +t.dataset.spot : undefined;
-      if (v === undefined || ev.type === 'pointercancel') return renderAutoView();
-      showEdit(() => { item.spot = v; });
-    };
-    el.addEventListener('pointermove', move);
-    el.addEventListener('pointerup', up);
-    el.addEventListener('pointercancel', up);
-  });
-}
-
 /** The name of the target of a move. */
 const apTo = (tg) => (tg === 'room' ? 'Room' : tg.group !== undefined ? (show.groups[tg.group] || {}).name : (show.fixtures[tg.fixture] || {}).name);
 
-function apCard(m, i, big, now) {
+/** A move of the rule editor. A click opens the move editor. */
+function apCard(m, i, now) {
   const [ic, nm] = apMove(m), to = apTo(m.target);
-  const bar = (v) => { const b = h('span', 'apbar'); b.style.setProperty('--v', v + '%'); return b; };
   const sw = h('span', 'apsw');
   sw.style.background = rgbHex(m.color || show.auto.colors[apTier(m.spot)]);
-  const speed = (7 - HALF_BEATS.indexOf(m.half_beats)) / 7 * 100;
-  const c = h('div', 'mv' + (big ? ' big' : '') + (now ? ' now' : ''), h('span', 'ic', ic), h('span', 'nm', nm + (to ? ' · ' + to : '')),
-    h('span', 'knobs', big && h('span', null, 'speed', bar(speed)), big ? h('span', null, 'size', bar(m.size)) : bar(m.size), big ? h('span', null, 'colour', sw) : sw));
-  apDrag(c, m, () => openMove(i));
+  sw.title = m.color ? 'fixed colour' : 'colour of the tier';
+  const c = h('button', 'mv' + (now ? ' now' : ''), h('span', 'ic', ic), h('span', 'nm', nm + (to ? ' · ' + to : '')), sw);
+  c.addEventListener('click', () => openMove(i));
   return c;
 }
 
@@ -2823,12 +2983,12 @@ function apNewMove(spot, phrase) {
   const m = { shape: 'pulse', target: show.groups.length ? { group: 0 } : 'room', param: 'dimmer', half_beats: 8, size: 60, spread: 'fan', faster: true, spot };
   if (phrase) m.phrase = phrase;
   showEdit(() => a.moves.push(m));
-  openMove(a.moves.length - 1);
+  openMove(a.moves.length - 1, true);
 }
 
-/** Opens the editor of move i. */
-function openMove(i) {
-  apFormState = { move: i };
+/** Opens the editor of move i. Cancel removes a new move. */
+function openMove(i, isNew) {
+  apFormState = { move: i, isNew: !!isNew };
   renderAutoForm();
   seeIt('apform');
 }
@@ -2841,7 +3001,6 @@ function apRetarget(kind, gone) {
 }
 
 function renderAutoView() {
-  apDragging = false;
   renderRules();
   if (!$('ruled').contains(document.activeElement)) renderRuleEditor();
 }
@@ -2850,16 +3009,18 @@ function renderAutoForm() {
   const st = apFormState, box = $('apform'), a = show.auto;
   if (!st) return box.replaceChildren();
   const close = () => { apFormState = null; renderAuto(); };
-  const done = h('button', null, st.isNew ? 'Cancel' : 'Done');
+  const m = a.moves[st.move];
+  if (!m) return close();
+  const done = h('button', null, st.isNew ? 'Add' : 'Done');
   done.addEventListener('click', close);
-  const del = h('button', null, 'Delete');
-  if (st.move !== undefined) {
-    const m = a.moves[st.move];
-    if (!m) return close();
-    del.addEventListener('click', () => { showDrop('Move removed', () => a.moves.splice(st.move, 1)); close(); });
-    return box.replaceChildren(moveEditor(m, st.move, del, done));
-  }
-  close();
+  // A new move has Cancel, which removes it. A move that exists has Delete, with an undo.
+  const del = h('button', null, st.isNew ? 'Cancel' : 'Delete');
+  del.addEventListener('click', () => {
+    if (st.isNew) showEdit(() => a.moves.splice(st.move, 1));
+    else showDrop('Move removed', () => a.moves.splice(st.move, 1));
+    close();
+  });
+  box.replaceChildren(moveEditor(m, st.move, del, done));
 }
 
 /** The drop strip (build, blackout, hit) and the safety line. */
@@ -2874,15 +3035,19 @@ function renderAutoDrop() {
   if (!cools.includes(d.strobe_cooldown_s)) cools.push(d.strobe_cooldown_s);
   const fog = Math.max(0, ...show.looks.filter(Boolean).flatMap((l) => l.rows).filter((r) => effKind(r) === 'fog').map((r) => r.cooldown_s));
   const stage = (t, bar, ...rest) => h('div', null, h('div', 'lbl', t), h('div', 'bar' + bar), ...rest);
+  const desk = show.fixtures.some((f) => f.console);
+  $('p-drop').classList.toggle('inactive', !show.auto.on);
   $('apdrop').replaceChildren(
+    h('div', 'hint', show.auto.on ? 'The autopilot runs these steps before each known drop.' : 'These steps run only in Autopilot.'),
     h('div', 'apdrop',
-      stage('1 · Build (last 16 bars)', '', h('div', null, 'speed and brightness climb · console dims to ', dip, pct)),
+      stage('1 · Build (last 16 bars)', '', h('div', null, 'speed and brightness climb · desk lights dim to ', dip, pct),
+        !desk && h('div', 'hint', 'No light is a desk light (Rig), so the dip changes nothing.')),
       stage('2 · Blackout', ' black', pick([['off', 'Off'], ['beat', '1 beat'], ['half_bar', '½ bar'], ['bar', '1 bar']], d.blackout, (v) => showEdit(() => { d.blackout = v; }, false))),
-      stage('3 · Hit (together)', ' hit', h('div', null, 'console and box → the Drop rule of the tier · strobe ',
+      stage('3 · Hit (together)', ' hit', h('div', null, 'console and lights → the Drop rule of the tier · strobe ',
         numIn(0, 8, d.strobe_beats, 'The strobe after the drop, 0 to 8 beats.', (v) => { d.strobe_beats = v; }), ' beats'))),
     h('div', 'apsafety', 'Safety: strobe at most once / ',
       pick(cools.map((c) => [c, dur(c)]), d.strobe_cooldown_s, (v) => showEdit(() => { d.strobe_cooldown_s = +v; }, false)),
-      ' · fog ' + (fog ? 'at most once / ' + dur(fog) : 'is in no look') + ' · never the same move twice in a row'));
+      ' · fog ' + (fog ? 'at most once / ' + dur(fog) : 'is in no look') + ' · a cell plays its moves in turn, not the last two again'));
 }
 
 const CENTER = 32768;
@@ -2904,10 +3069,11 @@ function aimSend(fixture, a) {
 function renderPositions() {
   const heads = show.fixtures.map((f, i) => [f, i]).filter(([f]) => isHead(f));
   $('ltaddpos').disabled = !heads.length;
-  $('ltpos').replaceChildren(...(show.positions.length || !heads.length ? [] : [h('span', 'hint', 'Add a position to aim the moving heads. The first position is the home of the autopilot.')]),
+  $('ltpos').replaceChildren(...(!heads.length ? [h('span', 'hint', 'Add a moving head first. A position aims the heads.')]
+    : show.positions.length ? [h('span', 'hint', 'A slider moves the head now. The first position is the home of the autopilot.')] : [h('span', 'hint', 'Add a position to aim the moving heads. The first position is the home of the autopilot.')]),
     ...(heads.length ? show.positions.map((p, pi) => {
       const del = h('button', null, '×');
-      del.title = 'Remove this position.';
+      del.title = del.ariaLabel = 'Remove ' + (p.name || 'this position');
       del.addEventListener('click', () => showDrop((p.name || 'Position') + ' removed', () => {
         show.positions.splice(pi, 1);
         for (const l of show.looks) {
@@ -2979,7 +3145,7 @@ function renderLook() {
   }));
   const mini = sceneChip(i, true);
   mini.classList.add('editing');
-  const head = h('h3', null, mini, 'Look of preset ' + (i + 1),
+  const head = h('h3', null, mini, 'Box look of preset ' + (i + 1),
     seg([['cut', 'cut', 'The look changes at once.'], ['beat', '1 beat', 'The look fades in 1 beat.'], ['bar', '1 bar', 'The look fades in 1 bar.']],
       look ? look.fade : null, (v) => showEdit(() => { own().fade = v; })),
     test, clear, closeBtn('Close the look editor', lookClose));
@@ -2993,9 +3159,9 @@ function renderLook() {
       else l.rows.push({ group: gi, color: [255, 0, 0, 0], intensity: 255, effect: 'none', cooldown_s: 0 });
     }));
     const title = h('div', 't', g.name || 'Group ' + (gi + 1), on);
-    return r ? h('div', 'card', title, ...lookRowCtl(r, g)) : h('div', 'card off', title, h('div', null, 'Not in this look.'));
+    return r ? h('div', 'card', title, ...lookRowCtl(r, g)) : h('div', 'card off', title, h('div', 'offt', 'Not in this look.'));
   });
-  box.replaceChildren(head, h('div', 'cards', ...(show.groups.length ? cards : [h('span', 'hint', 'Add a group first.')])));
+  box.replaceChildren(head, h('div', 'cards', ...(show.groups.length ? cards : [h('span', 'hint', 'A look sets the light of each group. Add a group first. '), goLink('rig', 'Go to Rig')])));
 }
 
 /** The controls of one row of a look. */
@@ -3096,10 +3262,11 @@ function renderLayers() {
     const chip = (i) => {
       const c = sceneChip(i, true);
       c.title = 'Click to stop this look.';
+      c.append(h('em', 'x', '×'));
       c.addEventListener('click', () => send({ type: 'dmx_clear', preset: i }));
       return c;
     };
-    $('ltlayers').replaceChildren(h('span', null, on.length ? 'NOW' : 'No look plays'), ...on.map(chip));
+    $('ltlayers').replaceChildren(h('span', null, on.length ? 'Box looks' : 'No box look plays'), ...on.map(chip));
     if (dmxLast && dmxLast.artnet) $('ltlayers').append(h('span', null, '+ ' + (SOURCE_NAME[dmxLast.source] || 'Art-Net')));
   }
   strobeClass();
@@ -3131,9 +3298,16 @@ for (const b of [$('ltstrobe'), $('lvs2')]) {
   b.addEventListener('contextmenu', (e) => e.preventDefault());
 }
 $('ltfog').addEventListener('click', () => send({ type: 'dmx_fog' }));
+/** Shows a new light: the page scrolls to its card and names its address. */
+function lightAdded(f) {
+  note('Added ' + f.name + ' at DMX ' + f.address);
+  requestAnimationFrame(() => { const c = $('ltpatch').lastElementChild; if (c) c.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); });
+}
 $('ltaddfx').addEventListener('click', () => {
   if (!show || show.fixtures.length >= 32) return toast('32 lights is the maximum.');
-  showEdit(() => show.fixtures.push({ name: 'Light ' + (show.fixtures.length + 1), address: nextAddress(), channels: [...FIXTURE_TYPES.rgb] }));
+  const f = { name: 'Light ' + (show.fixtures.length + 1), address: nextAddress(), channels: [...FIXTURE_TYPES.rgb] };
+  showEdit(() => show.fixtures.push(f));
+  lightAdded(f);
 });
 $('ltpack').addEventListener('click', () => showDrop('Addresses packed', () => {
   let a = 1;
@@ -3155,9 +3329,10 @@ $('shfile').addEventListener('change', async () => {
   let j;
   try { j = JSON.parse(await f.text()); } catch { j = null; }
   if (!j || !j.show || !Array.isArray(j.show.fixtures)) return toast('The file has no show.');
-  // Undo restores the show only. The scenes of the file stay.
+  // Undo restores the show and the scenes.
+  const was = scenes && JSON.stringify(scenes);
   if (j.scenes && scenes) { Object.assign(scenes, j.scenes); sceneSave(); }
-  showDrop('Show loaded from ' + f.name, () => { show = j.show; if (!show.positions) show.positions = []; apFix(show); });
+  showDrop('Show loaded from ' + f.name, () => { show = j.show; if (!show.positions) show.positions = []; apFix(show); }, was);
 });
 $('ltaddgr').addEventListener('click', () => {
   if (!show || show.groups.length >= 8) return toast('8 groups is the maximum.');
@@ -3297,7 +3472,9 @@ const ofl = { busy: false, want: null, seq: 0, key: '', fx: null, mode: null };
 async function oflGet(path, onOk) {
   if (ofl.busy) { ofl.want = () => oflGet(path, onOk); return; }
   ofl.busy = true;
+  // The fetch blocks the web server of the box, so the release of a strobe could not arrive.
   $('ltstrobe').disabled = true;
+  set('ltstrobe', 'STROBE · library');
   const seq = ++ofl.seq;
   set('oflst', 'searching…');
   let fail = '';
@@ -3316,6 +3493,7 @@ async function oflGet(path, onOk) {
   } catch (e) { fail = 'The library did not answer: ' + (e.name === 'TimeoutError' ? 'timeout' : 'no connection'); }
   ofl.busy = false;
   $('ltstrobe').disabled = false;
+  set('ltstrobe', 'STROBE');
   const stale = seq !== ofl.seq || ofl.want;
   if (!ofl.want && !stale) set('oflst', '');
   if (!stale) { if (fail) toast(fail); else onOk(data); }
@@ -3368,8 +3546,10 @@ function oflDetail() {
   add.disabled = tooMany;
   add.addEventListener('click', () => {
     if (!show || show.fixtures.length >= 32) return toast('32 lights is the maximum.');
-    showEdit(() => show.fixtures.push({ name: String(fx.shortName || fx.name || ofl.key).slice(0, 16), address: nextAddress(), channels: [...m.channels], ofl: ofl.key + '#' + ofl.mode }));
+    const f = { name: String(fx.shortName || fx.name || ofl.key).slice(0, 16), address: nextAddress(), channels: [...m.channels], ofl: ofl.key + '#' + ofl.mode };
+    showEdit(() => show.fixtures.push(f));
     $('ltofl').hidden = true;
+    lightAdded(f);
   });
   $('ofldet').replaceChildren(
     h('div', 'line', h('b', null, String(fx.name || ofl.key)), pills),
@@ -3443,8 +3623,7 @@ handlers.mic_arm = () => {
   a.href = BASE + '/mic?s=30';
   a.download = 'mic.wav';
   a.click();
-  toast('The box records 30 s of the mic');
-  $('toast').classList.add('info');
+  note('The box records 30 s of the mic');
 };
 
 $('rescan').addEventListener('click', () => send({ type: 'rescan' }));
@@ -3470,7 +3649,7 @@ if (matchMedia('(pointer:coarse)').matches) {
   document.addEventListener('click', (e) => {
     if (e.target.closest('button,input,select,a,summary,.chip')) return;
     const t = e.target.closest('.section[title],.set[title]');
-    if (t && t.title) { toast(t.title); $('toast').classList.add('info'); }
+    if (t && t.title) { note(t.title); }
   });
 }
 
@@ -3554,12 +3733,15 @@ function moveEditor(m, i, del, done) {
   const redraw = () => renderAuto();
   const edit = (f) => showEdit(f);
   const seg = (opts, cur, f) => h('div', 'mseg', ...opts.map(([v, t]) => { const b = h('button', v === cur ? 'on' : null, t); b.addEventListener('click', () => edit(() => f(v))); return b; }));
-  const tier = h('span', 'tier', TIERS[apTier(m.spot)][0].toUpperCase());
-  tier.style.setProperty('--tc', 'var(--tc' + apTier(m.spot) + ')');
-  const x = h('button', 'x', '✕');
-  x.addEventListener('click', () => done.click());
+  // The tier and the phrase put the move into a cell. The selection follows the move.
+  const follow = () => { selCell = { ev: m.phrase || 'any', tier: TIER_KEYS[apTier(m.spot)] }; };
+  const tier = seg(TIERS.map(([n, , spot], ti) => [ti, n, 'The move plays in ' + n + '.']), apTier(m.spot), (ti) => { m.spot = TIERS[ti][2]; follow(); });
+  const phrase = pick([['', 'Any phrase'], ...FAMILIES.map(([e, l]) => [e, l]), ...PHRASES.map((e) => [e, evName(e)])], m.phrase || '',
+    (v) => edit(() => { if (v) m.phrase = v; else delete m.phrase; follow(); }));
+  phrase.ariaLabel = phrase.title = 'The phrase of the move. A move of a row plays in the phrases under it.';
+  const x = closeBtn('Close the move editor', () => done.click());
   const shapes = h('div', 'mshapes', ...Object.keys(AP_D).map((k) => {
-    const d = h('div', k === m.shape ? 'sel' : null, MOVES[k][1]);
+    const d = h('button', k === m.shape ? 'sel' : null, MOVES[k][1]);
     d.insertAdjacentHTML('afterbegin', '<svg viewBox="0 0 100 34"><path d="' + AP_D[k] + '"/></svg>'); // a fixed string, no names
     d.addEventListener('click', () => edit(() => { m.shape = k; }));
     return d;
@@ -3571,12 +3753,12 @@ function moveEditor(m, i, del, done) {
     if (v === 1 && !show.groups.length) m.target = 'room';
     if (!apParams(m.target).some(([p]) => p === m.param)) m.param = apParams(m.target)[0][0];
   });
-  const opt = (v, name, hint) => { const d = h('div', scope === v ? 'sel' : null, name, h('small', null, hint)); d.addEventListener('click', () => setScope(v)); return d; };
+  const opt = (v, name, hint) => { const d = h('button', scope === v ? 'sel' : null, name, h('small', null, hint)); d.addEventListener('click', () => setScope(v)); return d; };
   const lit = new Set(apFx(t));
   const rig = h('div', 'mrig', h('div', 'lbl', scope === 2 ? 'Rig map: tap a light' : 'Rig map'));
   show.fixtures.forEach((f, fi) => {
     const pt = (f.channels || []).includes('pan') || (f.channels || []).includes('tilt');
-    const fx = h('div', 'mfx' + (pt ? ' head' : '') + (lit.has(fi) ? ' on' : ''), h('i'), f.name || 'Light ' + (fi + 1), h('small', null, f.console ? 'console' : 'box'));
+    const fx = h('button', 'mfx' + (pt ? ' head' : '') + (lit.has(fi) ? ' on' : ''), h('i'), f.name || 'Light ' + (fi + 1), h('small', null, f.console ? 'desk' : 'box'));
     fx.addEventListener('click', () => scope === 2 && edit(() => { m.target = { fixture: fi }; if (!apParams(m.target).some(([p]) => p === m.param)) m.param = 'dimmer'; }));
     rig.append(fx);
   });
@@ -3601,11 +3783,12 @@ function moveEditor(m, i, del, done) {
   const sz = h('b', null, m.size + ' %');
   size.addEventListener('input', () => { m.size = +size.value; sz.textContent = m.size + ' %'; showEdit(() => {}, false); });
   size.addEventListener('change', redraw);
-  const auto = h('div', 'mauto' + (m.faster ? '' : ' off'), (m.faster ? '⚡' : '○') + ' faster when the energy rises');
+  const auto = h('button', 'mauto' + (m.faster ? '' : ' off'), (m.faster ? '⚡' : '○') + ' faster when the energy rises');
+  auto.ariaPressed = String(!!m.faster);
   auto.addEventListener('click', () => edit(() => { m.faster = !m.faster; }));
   const sw = h('div', 'msw');
-  const swatch = (c, tip) => { const e = h('span', (c ? m.color && rgbHex(m.color) === c : !m.color) ? 'sel' : null); e.title = tip; e.style.setProperty('--c', c || 'conic-gradient(var(--tc0),var(--tc1),var(--tc2),var(--tc0))'); e.addEventListener('click', () => edit(() => { if (c) m.color = hexRgb(c); else delete m.color; })); return e; };
-  sw.append(swatch(null, 'From the tier'), ...AP_SW.map((c) => swatch(c, c)));
+  const swatch = (c, tip) => { const e = h('button', (c ? m.color && rgbHex(m.color) === c : !m.color) ? 'sel' : null); e.title = e.ariaLabel = tip; e.style.setProperty('--c', c || 'conic-gradient(var(--tc0),var(--tc1),var(--tc2),var(--tc0))'); e.addEventListener('click', () => edit(() => { if (c) m.color = hexRgb(c); else delete m.color; })); return e; };
+  sw.append(swatch(null, 'The colour of the tier (Rules › Tier colours)'), ...AP_SW.map((c) => swatch(c, c)));
   const cp = h('input');
   cp.type = 'color';
   cp.value = rgbHex(m.color || show.auto.colors[apTier(m.spot)]);
@@ -3621,9 +3804,9 @@ function moveEditor(m, i, del, done) {
   go.addEventListener('click', () => send({ type: 'auto_try', move: i }));
   const nf = apFx(t).length;
   return h('div', 'mve',
-    h('div', 'top', h('b', null, MOVES[m.shape][1]), tier, h('span', 'hint', 'energy spot ' + m.spot + ' %'), x),
+    h('div', 'top', h('b', null, MOVES[m.shape][1]), phrase, tier, x),
     step(1, 'Shape', shapes),
-    step(2, 'Target', h('div', 'mtgt', h('div', 'mscope', opt(0, 'Whole room', 'blackout or master over console + box'), opt(1, 'Group', 'e.g. all heads, all bars'), opt(2, 'One light', 'tap it on the rig map')), rig)),
+    step(2, 'Target', h('div', 'mtgt', h('div', 'mscope', opt(0, 'Whole room', 'the level of all lights, desk lights too'), ...(show.groups.length ? [opt(1, 'Group', 'for example all heads')] : []), opt(2, 'One light', 'tap it on the rig map')), rig)),
     step(3, 'Knobs', knobs),
     step(4, 'Preview on the live beat', apPreview(m)),
     h('div', 'mfoot', h('span', 'note', '2 bars shown' + (nf > 1 && m.spread !== 'together' ? ' · ' + (nf > 4 ? 'first 4 of ' + nf + ' lights' : nf + ' lights') + ' offset (' + (AP_SPREAD.find(([v]) => v === m.spread) || [])[1] + ')' : '')), del, go, done));
@@ -3632,6 +3815,9 @@ function moveEditor(m, i, del, done) {
 // ---- Lights: who drives the lights, and where the light goes ----
 /** Scrolls an element into view after the page draws it. */
 function seeIt(id) { requestAnimationFrame(() => $(id).scrollIntoView({ block: 'nearest', behavior: 'smooth' })); }
+
+/** A link to another tab. */
+function goLink(tab, text) { const a = h('a', 'go', text); a.href = '#' + tab; return a; }
 
 /** A ✕ button that closes an editor or a popover. */
 function closeBtn(label, f) {
@@ -3646,10 +3832,19 @@ function lookClose() { lookOpen = null; renderScenes(); renderLights(); }
 const drvNow = () => (show && show.auto && show.auto.on ? 'auto' : scenes && scenes.enabled ? 'manual' : 'off');
 
 /** Sets the driver of the lights: Off, Manual rules (the scene rows) or Autopilot. */
+let drvArm = null, drvArmTimer = 0;
 function drvPick(v) {
   const a = show && show.auto;
   if (!scenes || v === drvNow()) return;
-  if (status && status.master.playing && !confirm('A deck plays. Change the driver of the lights now?')) return;
+  // While a deck plays, a change needs a second tap within 3 s.
+  if (status && status.master.playing && drvArm !== v) {
+    drvArm = v;
+    clearTimeout(drvArmTimer);
+    drvArmTimer = setTimeout(() => { drvArm = null; }, 3000);
+    note('A deck plays. Tap again to change the driver of the lights.');
+    return;
+  }
+  drvArm = null;
   if (a && a.on !== (v === 'auto')) showEdit(() => { a.on = v === 'auto'; });
   // The scene engine sends the console notes in Manual rules and in Autopilot.
   if (scenes.enabled !== (v !== 'off')) { scenes.enabled = v !== 'off'; sceneSave(); }
@@ -3682,14 +3877,14 @@ function renderDrv() {
   if (key === drvKey) return;
   drvKey = key;
   const opts = [['off', 'Off', 'No scene note and no look. The clock, the CCs and the idle look keep running.'],
-    ['manual', 'Manual rules', 'The event rows of Scenes fire the presets.']];
+    ['manual', 'Manual rules', 'The rules fire the presets. The rules have no energy tiers.']];
   if (a) opts.push(['auto', 'Autopilot', 'The energy tier picks the rule of each phrase: the console scene and the box moves.']);
   apSeg('drv', opts, drv, drvPick);
 }
 
 // ---- The tabs: #live, #lights, #rig, #sync and #system in the URL. A tab shows only its panels. ----
 // #phone shows the phone screen alone. The old #setup opens Lights.
-const MODES = ['live', 'lights', 'rig', 'sync', 'system'];
+const MODES = ['live', 'rig', 'lights', 'sync', 'system'];
 function modeOn() {
   const want = location.hash.slice(1), was = document.body.classList.contains('lv');
   document.body.classList.toggle('lv', want === 'phone');
@@ -3698,7 +3893,10 @@ function modeOn() {
   let m = want === 'setup' ? 'lights' : MODES.includes(want) ? want : 'live';
   if ($('modes').querySelector('a[href="#' + m + '"]').hidden) m = 'live';
   document.querySelectorAll('main>[data-mode]').forEach((e) => e.classList.toggle('offmode', e.dataset.mode !== m));
-  for (const a of $('modes').children) a.classList.toggle('on', a.hash === '#' + m);
+  for (const a of $('modes').children) {
+    a.classList.toggle('on', a.hash === '#' + m);
+    if (a.hash === '#' + m) a.ariaCurrent = 'page'; else a.removeAttribute('aria-current');
+  }
   scrollTo(0, 0);
 }
 addEventListener('hashchange', modeOn);
@@ -3718,9 +3916,9 @@ let lvDown = false;
 const lvTiers = ['auto', 'calm', 'groove', 'peak'];
 for (const id of ['lvt', 'nwpin']) {
   $(id).replaceChildren(...lvTiers.map((t) => {
-    const b = h('button', null, t[0].toUpperCase() + t.slice(1));
+    const b = h('button', null, t === 'auto' ? 'Follow energy' : tierName(t));
     b.dataset.t = t;
-    b.title = t === 'auto' ? 'The energy of the music picks the tier.' : 'Holds the tier ' + t + ' for 30 minutes.';
+    b.title = t === 'auto' ? 'The energy of the music picks the tier.' : 'Holds the tier ' + tierName(t) + ' for 30 minutes.';
     b.addEventListener('click', () => send({ type: 'auto_pin', tier: t }));
     return b;
   }));
@@ -3731,14 +3929,21 @@ function lvConn(on) {
 }
 function renderLive(s) {
   const a = s.auto || {};
-  set('lvtier', a.tier ? a.tier.toUpperCase() : '-');
+  set('lvtier', a.tier ? tierName(a.tier).toUpperCase() : '-');
   set('lvbpm', s.master.bpm > 0 ? s.master.bpm.toFixed(0) : '-');
-  for (const b of [...$('lvt').children, ...$('nwpin').children]) b.classList.toggle('on', b.dataset.t === (a.pinned || 'auto'));
+  // A pin acts only in Autopilot: Manual rules have no tier.
+  const pins = drvNow() === 'auto';
+  for (const b of [...$('lvt').children, ...$('nwpin').children]) {
+    b.classList.toggle('on', b.dataset.t === (a.pinned || 'auto'));
+    b.disabled = !pins;
+    b.ariaPressed = String(b.dataset.t === (a.pinned || 'auto'));
+  }
+  $('lvpinnote').hidden = pins || $('lvt').hidden;
   $('lvb').classList.toggle('on', !!(s.dmx && s.dmx.blackout));
-  $('nwblack').classList.toggle('on', !!(s.dmx && s.dmx.blackout));
+  $('ltblack').classList.toggle('on', !!(s.dmx && s.dmx.blackout));
 }
 const lvBlack = (on) => send({ type: 'dmx_blackout', on });
-for (const b of [$('lvb'), $('nwblack')]) {
+for (const b of [$('lvb'), $('ltblack')]) {
   b.addEventListener('pointerdown', (e) => { navigator.vibrate?.(30); lvDown = true; b.setPointerCapture(e.pointerId); lvBlack(true); });
   for (const t of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(t, () => { if (lvDown) { lvDown = false; lvBlack(false); } });
   b.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -3758,7 +3963,7 @@ addEventListener('keydown', (e) => {
   if (k === 'b' && !$('lvb').hidden) { lvDown = true; lvBlack(true); }
   else if (k === 's' && !$('live').hidden) { strobeDown = true; liveSend(true); }
   else if (k === 'f' && !$('live').hidden) send({ type: 'dmx_fog' });
-  else if (k >= '1' && k <= '4' && !$('lvt').hidden) send({ type: 'auto_pin', tier: lvTiers[k - 1] });
+  else if (k >= '1' && k <= '4' && !$('lvt').hidden && drvNow() === 'auto') send({ type: 'auto_pin', tier: lvTiers[k - 1] });
 });
 addEventListener('keyup', (e) => {
   const k = e.key.toLowerCase();
@@ -3767,7 +3972,6 @@ addEventListener('keyup', (e) => {
 });
 addEventListener('blur', releaseHolds);
 document.addEventListener('visibilitychange', () => { if (document.hidden) releaseHolds(); });
-$('lvlink').addEventListener('click', (e) => { e.preventDefault(); location.hash = '#phone'; });
 $('lvf').addEventListener('click', () => send({ type: 'dmx_fog' }));
 
 // A button in a panel header does its own job. It does not open or close the panel.
