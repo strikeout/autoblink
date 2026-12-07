@@ -199,6 +199,8 @@ mod tests {
                 gate: Gate::Hold,
                 decay: Decay::default(),
                 holds: Vec::new(),
+                add: false,
+                none: false,
             }];
         }
         let state = new_shared_state(30);
@@ -321,6 +323,8 @@ mod tests {
                 gate: Gate::Flash,
                 decay: Decay::Ms(80),
                 holds: Vec::new(),
+                add: false,
+                none: false,
             }];
         }
         let state = new_shared_state(30);
@@ -373,6 +377,8 @@ mod tests {
                 gate: Gate::Flash,
                 decay: Decay::Ms(80),
                 holds: Vec::new(),
+                add: false,
+                none: false,
             }];
         }
         let state = new_shared_state(30);
@@ -432,6 +438,8 @@ mod tests {
                 gate: Gate::Flash,
                 decay: Decay::Ms(80),
                 holds: Vec::new(),
+                add: false,
+                none: false,
             }];
         }
         let show = crate::dmx::SharedShow::default();

@@ -293,7 +293,7 @@ pub fn scenes_lines(cfg: &ScenesConfig, s: &SceneStatus, flash: Option<u8>) -> V
         out.push("Push: turn on".into());
         return out;
     }
-    match s.row.and_then(|e| Some((e, cfg.row_for(e, s.tier)?))) {
+    match s.row.and_then(|e| Some((e, cfg.row_for(e, s.lookup)?))) {
         None => out.extend([
             "No scene now".into(),
             "Push: turn off".into(),
@@ -301,9 +301,11 @@ pub fn scenes_lines(cfg: &ScenesConfig, s: &SceneStatus, flash: Option<u8>) -> V
         ]),
         Some((e, row)) => {
             let at = |i: u8| {
-                row.presets
-                    .get(usize::from(i))
-                    .map_or(String::new(), |&p| preset_name(cfg, p))
+                if i < row.len() {
+                    preset_name(cfg, row.preset(i))
+                } else {
+                    String::new()
+                }
             };
             let next = match (s.next, s.bars_left) {
                 (None, _) => "Next: random".into(),

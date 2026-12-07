@@ -172,8 +172,8 @@ fn follow(cur: Tier, spot: u8) -> Tier {
 }
 
 /// Writes the candidate moves of one target into `c` and gives their number. The candidates are
-/// the first set that is not empty: the moves of the phrase and the tier, the moves of the phrase
-/// at each lower tier, and the moves without a phrase in the tier.
+/// the first set that is not empty. The sets are the moves of the phrase, of its family and
+/// without a phrase. In each of them, the tier comes first, then Groove.
 fn move_cands(
     moves: &[Move],
     target: Target,
@@ -191,17 +191,22 @@ fn move_cands(
         }
         k
     };
-    if phrase.is_some() {
-        let mut t = Some(tier);
-        while let Some(x) = t {
-            let k = fill(phrase, x);
+    // The fallback tree of the scene rows: the phrase, its family, then the moves without a
+    // phrase. In each node, the tier, then Groove.
+    let nodes = [phrase, phrase.and_then(Event::family), None];
+    let tiers = [Some(tier), (tier != Tier::Groove).then_some(Tier::Groove)];
+    for (i, node) in nodes.into_iter().enumerate() {
+        if node.is_none() && i < 2 {
+            continue;
+        }
+        for t in tiers.into_iter().flatten() {
+            let k = fill(node, t);
             if k > 0 {
                 return k;
             }
-            t = x.below();
         }
     }
-    fill(None, tier)
+    0
 }
 
 /// Picks one of the candidates. It skips the last two picks (the last pick when only two
@@ -877,15 +882,36 @@ mod tests {
     }
 
     #[test]
-    fn phrase_move_falls_back_to_lower_tier() {
+    fn phrase_move_falls_back_to_groove_then_family_then_any() {
         let a = moves_only(vec![
             mvp(Target::Room, Some(Event::Drop), 10),
+            mvp(Target::Room, Some(Event::High), 50),
             mvp(Target::Room, None, 90),
         ]);
         let mut p = Pilot::default();
         p.pin(Some(Tier::Peak), 0);
+        // Drop at Peak and Groove has nothing. High at Peak has nothing. High at Groove wins.
         assert_eq!(
             mask_of(&run(&mut p, &a, &input(1000, &[Event::Drop]))),
+            Some(0b010)
+        );
+        // Intro is not in High: it falls back to Any at Peak.
+        assert_eq!(
+            mask_of(&run(&mut p, &a, &input(9000, &[Event::Intro]))),
+            Some(0b100)
+        );
+    }
+
+    #[test]
+    fn calm_takes_the_groove_moves_before_any_phrase() {
+        let a = moves_only(vec![
+            mvp(Target::Room, Some(Event::Build), 50),
+            mvp(Target::Room, None, 10),
+        ]);
+        let mut p = Pilot::default();
+        p.pin(Some(Tier::Calm), 0);
+        assert_eq!(
+            mask_of(&run(&mut p, &a, &input(1000, &[Event::Build]))),
             Some(0b01)
         );
     }
