@@ -76,7 +76,8 @@ pub fn lines(s: &Snapshot) -> Lines {
         (None, None) => String::new(),
     };
     let dmx = match s.dmx {
-        Some((true, fps, _)) => format!("DMX IN {fps} fps"),
+        Some((true, _, true)) => "DMX IN + Net DMX".into(),
+        Some((true, fps, false)) => format!("DMX IN {fps} fps"),
         Some((false, _, true)) => "Net DMX live".into(),
         Some((false, _, false)) => "DMX IN: no signal".into(),
         None => String::new(),
@@ -226,12 +227,8 @@ pub fn dmx_lines(d: &DmxInfo) -> Vec<String> {
     } else {
         "no signal".into()
     };
-    // DMX IN wins over Art-Net and sACN. The box then ignores the network frames.
-    let artnet = match (artnet, signal) {
-        (false, _) => "no signal",
-        (true, false) => "live",
-        (true, true) => "ignored",
-    };
+    // The box merges DMX IN and the network, so each desk shows its own state.
+    let artnet = if artnet { "live" } else { "no signal" };
     out.extend([
         pair("Mode", d.mode, COLS),
         pair("Beat channel", &d.beat_channel.to_string(), COLS),
@@ -452,7 +449,7 @@ mod tests {
         });
         assert_eq!(l[1], "Mode            Merge");
         assert_eq!(l[3], "DMX IN         41 fps");
-        assert_eq!(l[4], "Net DMX       ignored");
+        assert_eq!(l[4], "Net DMX          live");
         assert_eq!(l[5], "Out       ch 12 = 255");
         let l = dmx_lines(&DmxInfo {
             mode: "Merge",
