@@ -80,11 +80,13 @@ CONFIG_ESP_TASK_WDT_PANIC=y
 # can change it.
 CONFIG_UART_ISR_IN_IRAM=y
 
-# The brownout detector restarts the box when the supply falls below 2.43 V (level 0). It is the
-# default of ESP-IDF. The line keeps it on when a default changes. The LED and the night memory
-# read the reset reason.
+# The brownout detector restarts the box when the supply falls below 2.80 V (level 7). The
+# ESP32, its flash and the LAN8720 need about 3.0 V. With the ESP-IDF default of 2.43 V (level 0),
+# a weak supply kept the box out of specification without a restart. The box then did not work,
+# and nothing showed the cause. The LED and the night memory read the reset reason. This is an
+# app option, so OTA can change it.
 CONFIG_ESP_BROWNOUT_DET=y
-CONFIG_ESP_BROWNOUT_DET_LVL_SEL_0=y
+CONFIG_ESP_BROWNOUT_DET_LVL_SEL_7=y
 
 # The bootloader starts the previous app when a new app restarts before it marks itself valid
 # (see ota.rs). Flash the bootloader of this build, because the bootloader of espflash does not

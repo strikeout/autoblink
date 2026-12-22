@@ -10,8 +10,10 @@
 //! - 4 blinks: the firmware cannot join the WiFi network of the settings.
 //! - 1 s on, 1 s off: the box is ready.
 //!
-//! After a panic, a watchdog or a brownout restart, an 800 ms flash comes before each code for
-//! 10 minutes.
+//! After a panic or a watchdog restart, an 800 ms flash comes before each code for 10 minutes.
+//! After a brownout restart, 8 fast blinks come before each code for 10 minutes. The start also
+//! blinks IO33 fast for 2 s before WiFi starts. A box in a brownout loop thus blinks fast again
+//! and again.
 //!
 //! One esp_timer of 5 ms sets the two pins. It has no thread and no stack of its own. The receive
 //! thread writes the beat into atomics, and the main loop writes the blink code.
@@ -33,6 +35,10 @@ const SHOW_RESTART_MS: u64 = 10 * 60 * 1000;
 const CODE_MS: u32 = 2000;
 /// The period of the LED timer.
 const TICK: Duration = Duration::from_millis(5);
+/// The time of the fast blink at the start after a brownout, in milliseconds.
+const BROWNOUT_BURST_MS: u64 = 2000;
+/// The time of one fast blink after a brownout: on for half of it, off for the other half.
+const FAST_MS: u32 = 100;
 
 /// The time of the last master beat in milliseconds, with the clock of `State::now_ms`.
 static BEAT_AT: AtomicU32 = AtomicU32::new(0);
@@ -53,6 +59,18 @@ pub fn update_code(state: &State) {
     CODE.store(blinks(state).map_or(0, |n| n as u8), Ordering::Relaxed);
 }
 
+/// Blinks IO33 fast for `BROWNOUT_BURST_MS`, then sets it on. The start calls this function
+/// after a brownout restart, before WiFi starts. The function waits for the full time.
+pub fn brownout_burst(led: &mut PinDriver<'static, Output>) {
+    for _ in 0..BROWNOUT_BURST_MS / u64::from(FAST_MS) {
+        let _ = led.set_high();
+        std::thread::sleep(Duration::from_millis(u64::from(FAST_MS / 2)));
+        let _ = led.set_low();
+        std::thread::sleep(Duration::from_millis(u64::from(FAST_MS / 2)));
+    }
+    let _ = led.set_high();
+}
+
 /// Starts the LED timer. Keep the returned timer, because the LEDs stop when it drops.
 ///
 /// The callback runs every 5 ms in the esp_timer task. It reads only atomics, so it does not wait
@@ -66,6 +84,7 @@ pub fn start(
         state.reset_reason,
         "panic" | "interrupt watchdog" | "task watchdog" | "other watchdog" | "brownout"
     );
+    let brownout = state.reset_reason == "brownout";
     update_code(&state);
     // The start time of the current repetition of the code, the code and the restart flash.
     let mut rep: Option<(u32, u8, bool)> = None;
@@ -90,7 +109,7 @@ pub fn start(
         // The callback reads the code again at the start of each repetition.
         let level = loop {
             if let Some((start, code, restart)) = rep {
-                if let Some(on) = code_level(code, restart, now.wrapping_sub(start)) {
+                if let Some(on) = code_level(code, restart, brownout, now.wrapping_sub(start)) {
                     break on;
                 }
             }
@@ -123,11 +142,12 @@ pub fn blinks(state: &State) -> Option<u64> {
 
 /// Returns the level of IO33 at `t` milliseconds into one repetition of the code. Returns `None`
 /// after the end of the repetition. A `code` of 0 is the code of a box that is ready.
-fn code_level(code: u8, restart: bool, mut t: u32) -> Option<bool> {
+fn code_level(code: u8, restart: bool, brownout: bool, mut t: u32) -> Option<bool> {
     if restart {
-        // The 800 ms flash and a pause of 400 ms come first.
+        // The 800 ms flash and a pause of 400 ms come first. After a brownout, 8 fast blinks
+        // replace the flash.
         if t < 1200 {
-            return Some(t < 800);
+            return Some(t < 800 && (!brownout || t % FAST_MS < FAST_MS / 2));
         }
         t -= 1200;
     }

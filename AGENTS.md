@@ -509,7 +509,7 @@ The output is `esp32/target/xtensa-esp32-espidf/release/autoblink-esp32`.
 
 - The release workflow puts the ELF into `esp32-firmware.tar.gz`. Use that ELF for a box with a release firmware.
 - A task watchdog timeout also gives the reset reason "panic", because `CONFIG_ESP_TASK_WDT_PANIC` is on.
-- The brownout detector restarts the box below 2.43 V (`CONFIG_ESP_BROWNOUT_DET`, level 0). The setting is app-only, so OTA can change it.
+- The brownout detector restarts the box below 2.80 V (`CONFIG_ESP_BROWNOUT_DET`, level 7, since 1.46.1). The ESP32, its flash and the LAN8720 need about 3.0 V. With level 0 (2.43 V), a weak supply kept the box out of specification without a restart. The setting is app-only, so OTA can change it.
 
 ### WT32-ETH01 pins
 
@@ -543,7 +543,12 @@ The blink code of IO33 repeats every 2 s. The LED shows the first line that appl
 | 4 blinks | The firmware cannot join the WiFi network of the settings (index 102). |
 | 1 s on, 1 s off | The box is ready. No deck plays. |
 
-After a panic, a watchdog or a brownout restart, an 800 ms flash comes before the code for 10 minutes. The code is in `esp32/src/led.rs`.
+After a panic or a watchdog restart, an 800 ms flash comes before the code for 10 minutes. The code is in `esp32/src/led.rs`.
+
+After a brownout restart, IO33 blinks fast (50 ms on, 50 ms off) for 2 s before WiFi starts. For 10 minutes after that, 8 fast blinks come before the code. The DMX output runs during the 2 s.
+
+- IO33 shows fast blinks again and again when the box is in a brownout loop. Use a stronger power supply, or a shorter and thicker cable.
+- IO33 stays on and the OLED stays dark when the start stops before the LED timer. The LED timer and the OLED start after WiFi and Ethernet.
 
 Connect the VCC of the OLED, the +5V pin of the joystick and the VCC of the RS-485 modules to 3V3. At 5 V, the joystick puts up to 5 V on an ADC pin, and a module puts 5 V on IO36.
 
