@@ -265,6 +265,12 @@ fn run() -> anyhow::Result<()> {
         settings.box_cfg.clone(),
     )?;
 
+    // The WiFi start draws the highest current. After a brownout, IO33 blinks fast before it, so
+    // that a brownout loop shows. The DMX output already runs during the blink.
+    if reset_reason == "brownout" {
+        led::brownout_burst(&mut status_led);
+    }
+
     let ssid = settings.ssid();
     let join = settings.join();
     let join_ssid = join.as_ref().map(|(s, _)| s.clone());
