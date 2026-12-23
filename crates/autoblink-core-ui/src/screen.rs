@@ -1,47 +1,349 @@
-//! The text of the pages of the OLED. The firmware only draws the lines.
+//! The content of the pages of the OLED. The firmware fills a view from its state, and `draw`
+//! puts the view on the display.
 
 use autoblink_core_midi::scenes::{Event, SceneStatus, ScenesConfig, EXTRA_BASE};
+use autoblink_core_midi::tier::Tier;
 
-use crate::menu::{Page, ROWS};
+use crate::menu::{LABEL, ROWS};
 
-/// The characters in one line of the small font (6 pixels wide on a 128-pixel display).
+/// The characters in one row of the small font (6 pixels wide on a 128-pixel display).
 pub const COLS: usize = 21;
+/// The characters in one row of the label font (4 pixels wide).
+pub const LABEL_COLS: usize = 32;
+/// The columns of the waveform: one for each pixel.
+pub const WAVE_COLS: usize = 128;
 
-/// The values that the status screen shows. The firmware copies them from its state.
+/// One text row of a list page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Row {
+    pub text: String,
+    /// The row shows white on black: the cursor, a warning or the master deck.
+    pub inverted: bool,
+}
+
+impl Row {
+    pub fn new(text: &str, inverted: bool) -> Self {
+        Self {
+            text: cut(text),
+            inverted,
+        }
+    }
+}
+
+/// The switch "Who drives the lights" of the page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Drive {
+    #[default]
+    Off,
+    /// Manual rules: the scene engine plays without the autopilot.
+    Rules,
+    Auto,
+}
+
+impl Drive {
+    /// The value of the menu: 0 Off, 1 Rules, 2 Auto.
+    pub fn value(self) -> i64 {
+        self as i64
+    }
+
+    pub fn from_value(v: i64) -> Self {
+        match v {
+            1 => Drive::Rules,
+            2 => Drive::Auto,
+            _ => Drive::Off,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Drive::Off => "OFF",
+            Drive::Rules => "RULES",
+            Drive::Auto => "AUTO",
+        }
+    }
+}
+
+/// The name of a tier in upper case.
+pub fn tier_name(t: Tier) -> &'static str {
+    match t {
+        Tier::Calm => "CALM",
+        Tier::Groove => "GROOVE",
+        Tier::Peak => "PEAK",
+    }
+}
+
+/// The text of a pin value of the menu: 0 auto, 1 calm, 2 groove, 3 peak.
+pub fn pin_text(v: i64) -> &'static str {
+    match v {
+        1 => "calm",
+        2 => "groove",
+        3 => "peak",
+        _ => "auto",
+    }
+}
+
+/// The pin value of the menu for a pinned tier.
+pub fn pin_value(pinned: Option<Tier>) -> i64 {
+    match pinned {
+        None => 0,
+        Some(Tier::Calm) => 1,
+        Some(Tier::Groove) => 2,
+        Some(Tier::Peak) => 3,
+    }
+}
+
+/// The energy meter: the tier and the energy spot of the night.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Meter {
+    pub tier: Tier,
+    /// The energy spot, 0 to 100.
+    pub spot: u8,
+    pub pinned: bool,
+}
+
+/// The waveform of the master track.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Wave {
+    /// The height of each column, 0 to 255.
+    pub cols: [u8; WAVE_COLS],
+    /// The column of the playhead.
+    pub playhead: Option<u8>,
+    /// Bit i is 1 when a phrase starts in column i.
+    pub ticks: u128,
+    /// Bit i is 1 when a Drop phrase starts in column i.
+    pub drops: u128,
+}
+
+impl Wave {
+    /// Makes the waveform from a PWV4 preview (6 bytes for each column). The height of a column
+    /// is the highest energy of the preview columns in it, as `DropGuess::from_preview`
+    /// measures it. The loudest column of the track is 255. `None` without a preview.
+    pub fn from_preview(preview: &[u8]) -> Option<Wave> {
+        let n = preview.len() / 6;
+        if n == 0 {
+            return None;
+        }
+        let energy = |c: usize| {
+            preview[c * 6..c * 6 + 6]
+                .iter()
+                .map(|&b| u32::from(b))
+                .sum()
+        };
+        let mut raw = [0u32; WAVE_COLS];
+        for (i, r) in raw.iter_mut().enumerate() {
+            let a = i * n / WAVE_COLS;
+            let b = ((i + 1) * n / WAVE_COLS).max(a + 1);
+            *r = (a..b).map(energy).max().unwrap_or(0);
+        }
+        let top = raw.iter().copied().max().unwrap_or(0).max(1);
+        let mut cols = [0u8; WAVE_COLS];
+        for (c, r) in cols.iter_mut().zip(raw) {
+            *c = (r * 255 / top) as u8;
+        }
+        Some(Wave {
+            cols,
+            playhead: None,
+            ticks: 0,
+            drops: 0,
+        })
+    }
+
+    /// Marks a phrase start at `ms` of a track of `len_ms`. `drop` marks a Drop phrase.
+    pub fn mark(&mut self, ms: u32, len_ms: u32, drop: bool) {
+        if let Some(c) = column(ms, len_ms) {
+            self.ticks |= 1 << c;
+            if drop {
+                self.drops |= 1 << c;
+            }
+        }
+    }
+}
+
+/// The column of the waveform at `ms` of a track of `len_ms`.
+pub fn column(ms: u32, len_ms: u32) -> Option<u8> {
+    (len_ms > 0 && ms < len_ms)
+        .then(|| (u64::from(ms) * WAVE_COLS as u64 / u64::from(len_ms)) as u8)
+}
+
+/// The Now page.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct Snapshot {
+pub struct Now {
     /// The number of the master deck.
     pub master: Option<u8>,
     /// True while the mic of the box is the master.
     pub mic: bool,
-    pub playing: bool,
-    /// The BPM of the master deck. 0 when it is not known.
+    /// The BPM of the master. 0 when it is not known.
     pub bpm: f64,
     /// The beat in the bar, 1 to 4. 0 when it is not known.
     pub beat: u8,
-    /// The phrase of the master deck, for example "Chorus 3 bars left".
+    pub wave: Option<Wave>,
+    /// The phrase of the master deck ("DROP"), or the state of the mic master ("MIC LOCKED").
     pub phrase: Option<String>,
-    /// The blink code of the status LED (IO33). `None` when the box is ready.
-    pub blinks: Option<u64>,
-    /// The address of the Pro DJ Link interface.
+    /// The part of the phrase that played, 0 to 1. The page draws it as a bar.
+    pub phrase_progress: Option<f32>,
+    /// The time to the end of the track.
+    pub left_s: Option<u32>,
+    /// The bars to a known drop.
+    pub drop_bars: Option<u16>,
+    pub drive: Drive,
+    /// `None` without the autopilot (a firmware without DMX).
+    pub meter: Option<Meter>,
+    /// The text of a blink code of the status LED that tells of a fault.
+    pub problem: Option<&'static str>,
+    /// The address of the page.
     pub ip: Option<String>,
-    /// The DMX input: (signal, good frames each second, Art-Net or sACN live). `None` without DMX.
-    pub dmx: Option<(bool, u16, bool)>,
 }
 
-/// The lines of the status screen.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Lines {
-    /// The master deck and its state, for example "Deck 2  PLAY".
-    pub deck: String,
-    /// The BPM for the large font, for example "128.0".
-    pub bpm: String,
-    /// The beat box to fill, 1 to 4. 0 fills no box.
-    pub beat: u8,
-    pub phrase: String,
-    /// The address, or the error of the blink code.
-    pub net: String,
-    pub dmx: String,
+/// From this number of bars before a known drop, the Now page shows the count.
+pub const DROP_SHOW_BARS: u16 = 8;
+/// The characters of the phrase name before the phrase bar of the Now page.
+pub const PHRASE_NAME: usize = 6;
+
+impl Now {
+    /// The source of the beat: "D2", "MIC" or "NO BEAT".
+    pub fn source(&self) -> String {
+        match self.master {
+            _ if self.mic => "MIC".into(),
+            Some(n) => format!("D{n}"),
+            None => "NO BEAT".into(),
+        }
+    }
+
+    pub fn bpm_text(&self) -> String {
+        if self.bpm > 0.0 {
+            format!("{:.1}", self.bpm)
+        } else {
+            "---.-".into()
+        }
+    }
+
+    /// The row under the waveform: the drop count (inverted), the phrase, or the address. With
+    /// a phrase progress, the name has at most `PHRASE_NAME` characters, and the page draws the
+    /// bar between the name and the time.
+    pub fn phrase_row(&self) -> Row {
+        let left = self
+            .left_s
+            .map_or(String::new(), |s| format!("-{}:{:02}", s / 60, s % 60));
+        match self.drop_bars.filter(|&b| b <= DROP_SHOW_BARS) {
+            Some(b) => {
+                let unit = if b == 1 { "BAR" } else { "BARS" };
+                Row::new(&pair(&format!("DROP IN {b} {unit}"), &left, COLS), true)
+            }
+            None => match (&self.phrase, self.master, &self.ip) {
+                (Some(p), _, _) if self.phrase_progress.is_some() => {
+                    let name: String = ascii(p).chars().take(PHRASE_NAME).collect();
+                    Row::new(&pair(&name, &left, COLS), false)
+                }
+                (Some(p), _, _) => Row::new(&pair(&ascii(p), &left, COLS), false),
+                (None, None, Some(ip)) => Row::new(ip, false),
+                _ => Row::new(&left, false),
+            },
+        }
+    }
+
+    /// The label of the meter: the tier while the autopilot drives, else the driver.
+    pub fn meter_label(&self, m: &Meter) -> &'static str {
+        match self.drive {
+            Drive::Auto => tier_name(m.tier),
+            d => d.label(),
+        }
+    }
+}
+
+/// The Lights page, under the two item rows of the menu.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Lights {
+    pub meter: Option<Meter>,
+    /// The scene row and its preset: "DROP > 2 Strobe".
+    pub scene: String,
+    /// The preset of a flash: "1 Wash".
+    pub flash: Option<String>,
+    /// The moves of the autopilot that run.
+    pub moves: Vec<&'static str>,
+    pub drop_bars: Option<u16>,
+}
+
+impl Lights {
+    /// The info rows: tier, scene, moves, drop. The firmware draws the meter in the tier row.
+    pub fn rows(&self) -> [Row; 4] {
+        let tier = self.meter.map_or("-", |m| tier_name(m.tier)).to_string();
+        let scene = match &self.flash {
+            Some(f) => Row::new(&format!("{:<LABEL$}* {f}", "Scene"), true),
+            None => Row::new(&format!("{:<LABEL$}{}", "Scene", self.scene), false),
+        };
+        let drop = self
+            .drop_bars
+            .map_or("-".into(), |b| format!("in {b} bars"));
+        [
+            Row::new(&format!("{:<LABEL$}{tier}", "Tier"), false),
+            scene,
+            Row::new(
+                &format!("{:<LABEL$}{}", "Moves", fit(&self.moves, COLS - LABEL)),
+                false,
+            ),
+            Row::new(&format!("{:<LABEL$}{drop}", "Drop"), false),
+        ]
+    }
+}
+
+/// Puts names into `width` characters with a space between them. The names that do not fit
+/// show as "+n". No names give "-".
+pub fn fit(names: &[&str], width: usize) -> String {
+    if names.is_empty() {
+        return "-".into();
+    }
+    let mut out = String::new();
+    for (i, n) in names.iter().enumerate() {
+        let rest = names.len() - i - 1;
+        let more = if rest > 0 {
+            format!(" +{rest}")
+        } else {
+            String::new()
+        };
+        let sep = if out.is_empty() { "" } else { " " };
+        if out.len() + sep.len() + n.len() + more.len() > width {
+            let more = format!("+{}", names.len() - i);
+            return if out.is_empty() {
+                more
+            } else {
+                format!("{out} {more}")
+            };
+        }
+        out.push_str(sep);
+        out.push_str(n);
+    }
+    out
+}
+
+/// The DMX page: 16 channels of the input next to the output.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Dmx {
+    /// The label row: the mode and the state of the two desks.
+    pub head: String,
+    /// The first channel, 0 for channel 1.
+    pub from: u16,
+    /// The highest value of the desks in the merge.
+    pub input: [u8; 16],
+    pub output: [u8; 16],
+    /// The channel (1 to 512) and the value of the last change in the output.
+    pub last: Option<(u16, u8)>,
+}
+
+/// The label row of the DMX page: "MERGE  IN live  NET sACN held". `net` has the protocol.
+pub fn dmx_head(mode: &str, din: &str, net: &str) -> String {
+    let t = format!("{}  IN {din}  NET {net}", mode.to_uppercase());
+    t.chars().take(LABEL_COLS).collect()
+}
+
+/// The state of one desk for the DMX page. `on` is false when the setting turns the desk off.
+/// `state` is the state of the source ("live", "held"), `None` before the first frame.
+pub fn desk_text(on: bool, state: Option<&str>, merged: bool) -> String {
+    match (on, state) {
+        (false, _) => "off".into(),
+        (true, None) => "-".into(),
+        (true, Some(_)) if !merged => "left".into(),
+        (true, Some(s)) => s.into(),
+    }
 }
 
 /// The text of a blink code of the status LED (see the table in AGENTS.md).
@@ -55,50 +357,18 @@ pub fn blink_text(blinks: u64) -> &'static str {
     }
 }
 
-/// Makes the lines of the status screen. Each line has `COLS` characters or less.
-pub fn lines(s: &Snapshot) -> Lines {
-    let state = if s.playing { "PLAY" } else { "STOP" };
-    let deck = match s.master {
-        Some(_) if s.mic => format!("MIC  {state}"),
-        Some(n) => format!("Deck {n}  {state}"),
-        None => "No master".into(),
-    };
-    let bpm = if s.bpm > 0.0 {
-        format!("{:.1}", s.bpm)
-    } else {
-        "---.-".into()
-    };
-    let net = match (s.blinks, &s.ip) {
-        // The virtual CDJ joins for about 4 s. The beats arrive already, so this is no error.
-        (Some(2), Some(ip)) => format!("{ip} joining"),
-        (Some(b), _) => blink_text(b).into(),
-        (None, Some(ip)) => ip.clone(),
-        (None, None) => String::new(),
-    };
-    let dmx = match s.dmx {
-        Some((true, _, true)) => "DMX IN + Net DMX".into(),
-        Some((true, fps, false)) => format!("DMX IN {fps} fps"),
-        Some((false, _, true)) => "Net DMX live".into(),
-        Some((false, _, false)) => "DMX IN: no signal".into(),
-        None => String::new(),
-    };
-    let cut = |t: String| t.chars().take(COLS).collect::<String>();
-    Lines {
-        deck: cut(deck),
-        bpm,
-        beat: if (1..=4).contains(&s.beat) { s.beat } else { 0 },
-        phrase: cut(s.phrase.clone().unwrap_or_default()),
-        net: cut(net),
-        dmx: cut(dmx),
-    }
+/// The blink codes that tell of a fault. Code 2 is the join of the virtual CDJ: the beats arrive
+/// already, so it is no fault.
+pub fn problem(blinks: Option<u64>) -> Option<&'static str> {
+    blinks.filter(|&b| b != 2).map(blink_text)
 }
 
-/// Cuts a text to one line.
-fn cut(t: String) -> String {
+/// Cuts a text to one row.
+fn cut(t: &str) -> String {
     t.chars().take(COLS).collect()
 }
 
-/// Puts `label` on the left and `value` on the right of a line of `width` characters. A long
+/// Puts `label` on the left and `value` on the right of a row of `width` characters. A long
 /// label is cut, so that one space stays between the two.
 pub fn pair(label: &str, value: &str, width: usize) -> String {
     let value: String = value.chars().take(width).collect();
@@ -129,135 +399,77 @@ pub struct DeckRow {
     pub bpm: f64,
     /// The pitch in percent.
     pub pitch: f64,
+    /// The playhead in the track, 0 to 1.
+    pub progress: Option<f32>,
+    /// The time to the end of the track.
+    pub left_s: Option<u32>,
 }
 
-/// The Decks page: one line for each deck, for example "*2 PLAY 128.0  +1.2%".
-pub fn decks_lines(rows: &[DeckRow]) -> Vec<String> {
-    let mut out = vec![Page::Decks.header()];
-    if rows.is_empty() {
-        out.push(blink_text(3).into());
-    }
-    for r in rows.iter().take(ROWS - 1) {
-        let bpm = if r.bpm > 0.0 {
-            format!("{:5.1}", r.bpm)
+impl DeckRow {
+    /// The text of the deck: "1   128.0 +0.0%  -3:12". The firmware draws the play state into
+    /// the two spaces after the number.
+    pub fn text(&self) -> String {
+        let bpm = if self.bpm > 0.0 {
+            format!("{:5.1}", self.bpm)
         } else {
             "  ---".into()
         };
-        out.push(cut(format!(
-            "{}{} {} {bpm} {:+5.1}%",
-            if r.master { '*' } else { ' ' },
-            r.num,
-            if r.playing { "PLAY" } else { "STOP" },
-            r.pitch
-        )));
-    }
-    out
-}
-
-/// The track of the master deck for the Track page.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct TrackInfo {
-    pub deck: u8,
-    pub title: String,
-    pub artist: String,
-    pub key: String,
-    /// The time to the end of the track.
-    pub left_s: Option<u32>,
-    pub phrase: Option<String>,
-}
-
-/// Splits a title into two lines at a space, when it is longer than one line.
-fn wrap2(t: &str) -> (String, String) {
-    if t.len() <= COLS {
-        return (t.into(), String::new());
-    }
-    // `t` is ASCII, so a byte index is a character index.
-    let at = t[..=COLS].rfind(' ').filter(|&i| i > 0).unwrap_or(COLS);
-    (t[..at].trim_end().into(), cut(t[at..].trim_start().into()))
-}
-
-/// The Track page: the title on two lines, the artist, the deck with the key and the time left,
-/// and the phrase. The firmware draws the phrase bar under the last line. `master` is the number
-/// of the master deck.
-pub fn track_lines(master: Option<u8>, t: Option<&TrackInfo>) -> Vec<String> {
-    let mut out = vec![Page::Track.header()];
-    let Some(t) = t else {
-        out.push(match master {
-            Some(n) => format!("Deck {n}: no track data"),
-            None => "No master deck".into(),
-        });
-        return out;
-    };
-    let (a, b) = wrap2(&ascii(&t.title));
-    let left = t
-        .left_s
-        .map_or(String::new(), |s| format!("-{}:{:02}", s / 60, s % 60));
-    let deck = format!("Deck {}  {}", t.deck, ascii(&t.key));
-    out.extend([
-        a,
-        b,
-        cut(ascii(&t.artist)),
-        pair(&deck, &left, COLS),
-        cut(t.phrase.clone().unwrap_or_default()),
-    ]);
-    out
-}
-
-/// The DMX values for the DMX page. `input` is `None` without the feature `dmx`.
-#[derive(Debug, Clone, PartialEq)]
-pub struct DmxInfo {
-    pub mode: &'static str,
-    pub beat_channel: u16,
-    /// The DMX IN signal, the DMX IN frames each second and the Art-Net or sACN state. `None` in a
-    /// build without DMX.
-    pub input: Option<(bool, u16, bool)>,
-    /// The channel and the value of the last change in the DMX output.
-    pub last_change: Option<(u16, u8)>,
-}
-
-/// The DMX page.
-pub fn dmx_lines(d: &DmxInfo) -> Vec<String> {
-    let mut out = vec![Page::Dmx.header()];
-    let Some((signal, fps, artnet)) = d.input else {
-        out.push("No DMX in this build".into());
-        return out;
-    };
-    let input = if signal {
-        format!("{fps} fps")
-    } else {
-        "no signal".into()
-    };
-    // The box merges DMX IN and the network, so each desk shows its own state.
-    let artnet = if artnet { "live" } else { "no signal" };
-    out.extend([
-        pair("Mode", d.mode, COLS),
-        pair("Beat channel", &d.beat_channel.to_string(), COLS),
-        pair("DMX IN", &input, COLS),
-        pair("Net DMX", artnet, COLS),
-        match d.last_change {
-            Some((ch, v)) => pair("Out", &format!("ch {ch} = {v}"), COLS),
-            None => pair("Out", "no change", COLS),
-        },
-    ]);
-    out
-}
-
-/// The Network page: the state of the Pro DJ Link, the addresses of the interfaces (`iface` has
-/// the parts with " · " between them), then the fixed lines of the own WiFi network.
-pub fn network_lines(fixed: &[String], iface: &str, blinks: Option<u64>) -> Vec<String> {
-    let status = blinks.map_or("Ready", blink_text).to_string();
-    std::iter::once(Page::Network.header())
-        .chain(std::iter::once(status))
-        .chain(
-            iface
-                .split(" · ")
-                .filter(|p| !p.is_empty())
-                .map(String::from),
+        let left = self
+            .left_s
+            .map_or(String::new(), |s| format!("-{}:{:02}", s / 60, s % 60));
+        pair(
+            &format!("{}   {bpm} {:+.1}%", self.num, self.pitch),
+            &left,
+            COLS,
         )
-        .chain(fixed.iter().cloned())
-        .take(ROWS)
-        .map(cut)
-        .collect()
+        .trim_end()
+        .into()
+    }
+}
+
+/// The Link page: the beat source with the clock, the mic, the interfaces, the own WiFi network
+/// with the address of the page, and a fault. `iface` has the parts with " · " between them.
+pub fn link_rows(
+    beat: &str,
+    clock: &str,
+    mic: &str,
+    iface: &str,
+    ssid: &str,
+    page: &str,
+    problem: Option<&str>,
+) -> Vec<Row> {
+    let mut rows = vec![
+        Row::new(
+            &pair(&format!("Beat {beat}"), &format!("clk {clock}"), COLS),
+            false,
+        ),
+        Row::new(&format!("Mic  {mic}"), false),
+    ];
+    rows.extend(
+        iface
+            .split(" · ")
+            .filter(|p| !p.is_empty())
+            // "Ethernet 169.254.12.40" has 22 characters.
+            .map(|p| Row::new(&p.replacen("Ethernet", "Eth", 1), false)),
+    );
+    rows.push(Row::new(&format!("AP {ssid}"), false));
+    rows.push(Row::new(&format!("Page {page}"), false));
+    if let Some(p) = problem {
+        rows.truncate(ROWS - 1);
+        rows.push(Row::new(&format!("! {p}"), true));
+    }
+    rows.truncate(ROWS);
+    rows
+}
+
+/// The mic for the Link page: "locked 92% +31ms", "no module" or "off".
+pub fn mic_text(enabled: bool, state: &str, confidence: u8, offset_ms: i16) -> String {
+    match state {
+        _ if !enabled => "off".into(),
+        "no_mic" => "no module".into(),
+        "locked" | "flywheel" => format!("{state} {confidence}% {offset_ms:+}ms"),
+        s => s.into(),
+    }
 }
 
 /// The name of an event in upper case, as the page shows it: "DROP", "BREAK".
@@ -266,7 +478,7 @@ pub fn event_name(e: Event) -> String {
 }
 
 /// The number and the name of a preset: "3 Strobe", or "X1 Fog" for an extra note.
-fn preset_name(cfg: &ScenesConfig, preset: u8) -> String {
+pub fn preset_name(cfg: &ScenesConfig, preset: u8) -> String {
     let (num, label) = match preset.checked_sub(EXTRA_BASE) {
         Some(k) => (
             format!("X{}", u16::from(k) + 1),
@@ -283,108 +495,24 @@ fn preset_name(cfg: &ScenesConfig, preset: u8) -> String {
     }
 }
 
-/// The Scenes page: the player state with the phrase, the row that is on, its preset, the next
-/// preset, and the preset of a flash. `flash` is the preset that the firmware shows as a flash.
-pub fn scenes_lines(cfg: &ScenesConfig, s: &SceneStatus, flash: Option<u8>) -> Vec<String> {
-    let state = format!("Player {}", if cfg.enabled { "ON" } else { "OFF" });
-    let phrase = s.phrase.map_or("-".into(), event_name);
-    let mut out = vec![Page::Scenes.header(), pair(&state, &phrase, COLS)];
+/// The scene for the Lights page: "DROP > 2 Strobe", "-" without a scene, "off" while the
+/// scene engine is off.
+pub fn scene_text(cfg: &ScenesConfig, s: &SceneStatus) -> String {
     if !cfg.enabled {
-        out.push("Push: turn on".into());
-        return out;
+        return "off".into();
     }
-    match s.row.and_then(|e| Some((e, cfg.row_for(e, s.lookup)?))) {
-        None => out.extend([
-            "No scene now".into(),
-            "Push: turn off".into(),
-            String::new(),
-        ]),
-        Some((e, row)) => {
-            let at = |i: u8| {
-                if i < row.len() {
-                    preset_name(cfg, row.preset(i))
-                } else {
-                    String::new()
-                }
-            };
-            let next = match (s.next, s.bars_left) {
-                (None, _) => "Next: random".into(),
-                (Some(i), Some(b)) => format!("Next {} in {b}", at(i)),
-                (Some(i), None) => format!("Next {}", at(i)),
-            };
-            out.extend([
-                pair("Row", &event_name(e), COLS),
-                cut(format!("> {}", s.step.map(at).unwrap_or_default())),
-                cut(next),
-            ]);
-        }
+    let Some((e, row)) = s.row.and_then(|e| Some((e, cfg.row_for(e, s.lookup)?))) else {
+        return "-".into();
+    };
+    match s.step.filter(|&i| i < row.len()) {
+        Some(i) => format!("{} > {}", event_name(e), preset_name(cfg, row.preset(i))),
+        None => event_name(e),
     }
-    out.push(flash.map_or(String::new(), |p| {
-        cut(format!("* Flash {}", preset_name(cfg, p)))
-    }));
-    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_mic_master_shows_mic() {
-        let l = lines(&Snapshot {
-            mic: true,
-            master: Some(7),
-            playing: true,
-            bpm: 128.0,
-            ..Default::default()
-        });
-        assert_eq!(l.deck, "MIC  PLAY");
-        assert_eq!(l.bpm, "128.0");
-    }
-
-    #[test]
-    fn a_playing_master_shows_its_bpm_and_beat() {
-        let l = lines(&Snapshot {
-            master: Some(2),
-            playing: true,
-            bpm: 127.96,
-            beat: 3,
-            phrase: Some("Chorus 3 bars left".into()),
-            ip: Some("169.254.1.2".into()),
-            dmx: Some((true, 44, false)),
-            ..Default::default()
-        });
-        assert_eq!(l.deck, "Deck 2  PLAY");
-        assert_eq!(l.bpm, "128.0");
-        assert_eq!(l.beat, 3);
-        assert_eq!(l.phrase, "Chorus 3 bars left");
-        assert_eq!(l.net, "169.254.1.2");
-        assert_eq!(l.dmx, "DMX IN 44 fps");
-    }
-
-    #[test]
-    fn the_blink_code_replaces_the_address() {
-        let l = lines(&Snapshot {
-            blinks: Some(3),
-            ip: Some("10.0.0.2".into()),
-            dmx: Some((false, 0, false)),
-            ..Default::default()
-        });
-        assert_eq!(l.deck, "No master");
-        assert_eq!(l.bpm, "---.-");
-        assert_eq!(l.net, "No player found");
-        assert_eq!(l.dmx, "DMX IN: no signal");
-    }
-
-    #[test]
-    fn the_address_shows_while_the_virtual_cdj_joins() {
-        let l = lines(&Snapshot {
-            blinks: Some(2),
-            ip: Some("192.168.1.104".into()),
-            ..Default::default()
-        });
-        assert_eq!(l.net, "192.168.1.104 joining");
-    }
 
     #[test]
     fn pair_puts_the_value_on_the_right_and_cuts_the_label() {
@@ -394,72 +522,139 @@ mod tests {
     }
 
     #[test]
-    fn the_decks_page_marks_the_master() {
-        let l = decks_lines(&[
-            DeckRow {
-                num: 1,
-                master: false,
-                playing: false,
-                bpm: 0.0,
-                pitch: 0.0,
-            },
-            DeckRow {
-                num: 2,
-                master: true,
-                playing: true,
-                bpm: 127.96,
-                pitch: 1.24,
-            },
-        ]);
-        assert_eq!(l[1], " 1 STOP   ---  +0.0%");
-        assert_eq!(l[2], "*2 PLAY 128.0  +1.2%");
-        assert!(l.iter().all(|t| t.len() <= COLS));
+    fn the_wave_folds_the_preview_to_128_columns() {
+        // 600 columns: the energy rises with the column, column 599 is the loudest.
+        let preview: Vec<u8> = (0..600u32)
+            .flat_map(|c| [(c * 255 / 599) as u8; 6])
+            .collect();
+        let w = Wave::from_preview(&preview).unwrap();
+        assert_eq!(w.cols[127], 255);
+        assert!(w.cols[0] < 3);
+        assert!(w.cols.windows(2).all(|p| p[0] <= p[1]));
+        // A short preview fills each column.
+        let w = Wave::from_preview(&[100; 60]).unwrap();
+        assert!(w.cols.iter().all(|&c| c == 255));
+        assert_eq!(Wave::from_preview(&[]), None);
     }
 
     #[test]
-    fn the_track_page_wraps_the_title_and_shows_ascii_only() {
-        let l = track_lines(
-            Some(2),
-            Some(&TrackInfo {
-                deck: 2,
-                title: "Blackbird (Ian Pooley's Main Remix)".into(),
-                artist: "Zoë Xenia".into(),
-                key: "8A".into(),
-                left_s: Some(201),
-                phrase: Some("DROP 3 bars left".into()),
-            }),
+    fn a_phrase_mark_goes_into_its_column() {
+        let mut w = Wave::from_preview(&[1; 6]).unwrap();
+        w.mark(0, 200_000, false);
+        w.mark(150_000, 200_000, true);
+        w.mark(200_000, 200_000, true);
+        assert_eq!(w.ticks, 1 | 1 << 96);
+        assert_eq!(w.drops, 1 << 96);
+        assert_eq!(column(199_999, 200_000), Some(127));
+        assert_eq!(column(5, 0), None);
+    }
+
+    #[test]
+    fn the_now_row_shows_the_drop_count_the_phrase_or_the_address() {
+        let mut n = Now {
+            master: Some(2),
+            phrase: Some("CHORUS 3".into()),
+            left_s: Some(192),
+            drop_bars: Some(12),
+            ..Default::default()
+        };
+        assert_eq!(n.phrase_row(), Row::new("CHORUS 3        -3:12", false));
+        n.phrase_progress = Some(0.5);
+        assert_eq!(n.phrase_row().text, "CHORUS          -3:12");
+        n.drop_bars = Some(4);
+        assert_eq!(n.phrase_row(), Row::new("DROP IN 4 BARS  -3:12", true));
+        let n = Now {
+            ip: Some("192.168.1.1".into()),
+            ..Default::default()
+        };
+        assert_eq!(n.phrase_row().text, "192.168.1.1");
+        assert_eq!(n.source(), "NO BEAT");
+        assert_eq!(n.bpm_text(), "---.-");
+    }
+
+    #[test]
+    fn the_meter_label_is_the_tier_only_in_auto() {
+        let m = Meter {
+            tier: Tier::Peak,
+            spot: 90,
+            pinned: false,
+        };
+        let mut n = Now {
+            drive: Drive::Auto,
+            ..Default::default()
+        };
+        assert_eq!(n.meter_label(&m), "PEAK");
+        n.drive = Drive::Rules;
+        assert_eq!(n.meter_label(&m), "RULES");
+    }
+
+    #[test]
+    fn fit_shows_the_names_that_fit() {
+        assert_eq!(fit(&[], 15), "-");
+        assert_eq!(fit(&["Circle", "Sweep"], 15), "Circle Sweep");
+        assert_eq!(fit(&["Circle", "Sweep", "Pulse"], 15), "Circle Sweep +1");
+        assert_eq!(
+            fit(&["StrobeBurst", "Figure8", "Chase"], 15),
+            "StrobeBurst +2"
         );
-        assert_eq!(l[1], "Blackbird (Ian");
-        assert_eq!(l[2], "Pooley's Main Remix)");
-        assert_eq!(l[3], "Zo? Xenia");
-        assert_eq!(l[4], "Deck 2  8A      -3:21");
-        assert_eq!(l.len(), ROWS);
-        assert!(l.iter().all(|t| t.len() <= COLS));
-        assert_eq!(track_lines(None, None)[1], "No master deck");
-        assert_eq!(track_lines(Some(3), None)[1], "Deck 3: no track data");
     }
 
     #[test]
-    fn the_dmx_page_shows_the_input() {
-        let l = dmx_lines(&DmxInfo {
-            mode: "Merge",
-            beat_channel: 1,
-            input: Some((true, 41, true)),
-            last_change: Some((12, 255)),
-        });
-        assert_eq!(l[1], "Mode            Merge");
-        assert_eq!(l[3], "DMX IN         41 fps");
-        assert_eq!(l[4], "Net DMX          live");
-        assert_eq!(l[5], "Out       ch 12 = 255");
-        let l = dmx_lines(&DmxInfo {
-            mode: "Merge",
-            beat_channel: 1,
-            input: Some((false, 0, true)),
-            last_change: None,
-        });
-        assert_eq!(l[3], "DMX IN      no signal");
-        assert_eq!(l[4], "Net DMX          live");
-        assert_eq!(l[5], "Out         no change");
+    fn the_dmx_head_shows_the_two_desks() {
+        assert_eq!(
+            dmx_head("Merge", &desk_text(true, Some("live"), true), "sACN held"),
+            "MERGE  IN live  NET sACN held"
+        );
+        assert_eq!(desk_text(false, Some("live"), true), "off");
+        assert_eq!(desk_text(true, None, false), "-");
+        assert_eq!(desk_text(true, Some("held"), false), "left");
+        assert!(dmx_head("Box only", "fading", "Art-Net fading").len() <= LABEL_COLS);
+    }
+
+    #[test]
+    fn the_deck_row_leaves_room_for_the_play_state() {
+        let r = DeckRow {
+            num: 2,
+            master: true,
+            playing: true,
+            bpm: 127.96,
+            pitch: 1.24,
+            progress: Some(0.5),
+            left_s: Some(400),
+        };
+        assert_eq!(r.text(), "2   128.0 +1.2% -6:40");
+        let r = DeckRow {
+            bpm: 0.0,
+            pitch: -12.5,
+            left_s: None,
+            ..r
+        };
+        assert_eq!(r.text(), "2     --- -12.5%");
+    }
+
+    #[test]
+    fn the_link_page_ends_with_the_fault() {
+        let rows = link_rows(
+            "Deck 2",
+            "lock",
+            "locked 92% +31ms",
+            "Ethernet 169.254.1.2 · WiFi 192.168.1.104",
+            "autoblink-D06D",
+            "192.168.1.1",
+            Some("No player found"),
+        );
+        assert_eq!(rows[0].text, "Beat Deck 2  clk lock");
+        assert_eq!(rows[3].text, "WiFi 192.168.1.104");
+        assert_eq!(rows[4].text, "AP autoblink-D06D");
+        assert_eq!(rows[5], Row::new("! No player found", true));
+        assert!(rows.iter().all(|r| r.text.len() <= COLS));
+    }
+
+    #[test]
+    fn the_mic_text_shows_the_lock() {
+        assert_eq!(mic_text(true, "locked", 92, 31), "locked 92% +31ms");
+        assert_eq!(mic_text(true, "no_mic", 0, 0), "no module");
+        assert_eq!(mic_text(false, "locked", 92, 31), "off");
     }
 
     fn scenes() -> ScenesConfig {
@@ -472,67 +667,35 @@ mod tests {
     }
 
     #[test]
-    fn the_scenes_page_shows_the_preset_that_is_on() {
-        let cfg = scenes();
+    fn the_scene_shows_the_row_and_its_preset() {
+        let mut cfg = scenes();
         let s = SceneStatus {
             row: Some(Event::Drop),
             step: Some(0),
-            next: Some(2),
-            phrase: Some(Event::Drop),
             ..Default::default()
         };
-        let l = scenes_lines(&cfg, &s, Some(0));
-        assert_eq!(l[0], "< Scenes        5/7 >");
-        assert_eq!(l[1], "Player ON        DROP");
-        assert_eq!(l[2], "Row              DROP");
-        assert_eq!(l[3], "> 2 Strobe Rot");
-        assert_eq!(l[4], "Next X1 Fog");
-        assert_eq!(l[5], "* Flash 1 Wash");
-        assert_eq!(l.len(), ROWS);
-        assert!(l.iter().all(|t| t.len() <= COLS));
-        // An empty name shows the number only.
-        let s = SceneStatus {
-            step: Some(1),
-            next: None,
-            ..s
-        };
-        let l = scenes_lines(&cfg, &s, None);
-        assert_eq!(l[3], "> 3");
-        assert_eq!(l[4], "Next: random");
-        assert_eq!(l[5], "");
-    }
-
-    #[test]
-    fn the_scenes_page_without_a_scene() {
-        let mut cfg = scenes();
-        let l = scenes_lines(&cfg, &SceneStatus::default(), Some(EXTRA_BASE));
-        assert_eq!(l[2], "No scene now");
-        assert_eq!(l[5], "* Flash X1 Fog");
+        assert_eq!(scene_text(&cfg, &s), "DROP > 2 Strobe Rot");
+        let s = SceneStatus { step: Some(2), ..s };
+        assert_eq!(scene_text(&cfg, &s), "DROP > X1 Fog");
+        assert_eq!(scene_text(&cfg, &SceneStatus::default()), "-");
         cfg.enabled = false;
-        let l = scenes_lines(&cfg, &SceneStatus::default(), None);
-        assert_eq!(l[1], "Player OFF          -");
-        assert_eq!(l[2], "Push: turn on");
+        assert_eq!(scene_text(&cfg, &s), "off");
+        assert_eq!(preset_name(&scenes(), 2), "3");
     }
 
     #[test]
-    fn the_network_page_starts_with_the_state() {
-        let l = network_lines(
-            &["AP autoblink-D06D".into(), "Page 192.168.1.1".into()],
-            "Ethernet: no address · WiFi 192.168.1.104",
-            None,
-        );
-        assert_eq!(l[1], "Ready");
-        assert_eq!(l[3], "WiFi 192.168.1.104");
-        assert_eq!(l.len(), ROWS);
-    }
-
-    #[test]
-    fn a_long_line_is_cut() {
-        let l = lines(&Snapshot {
-            phrase: Some("x".repeat(40)),
+    fn the_lights_rows_show_a_flash_inverted() {
+        let l = Lights {
+            scene: "DROP > 2".into(),
+            flash: Some("1 Wash".into()),
+            moves: vec!["Circle"],
+            drop_bars: Some(8),
             ..Default::default()
-        });
-        assert_eq!(l.phrase.chars().count(), COLS);
-        assert_eq!(l.beat, 0);
+        };
+        let rows = l.rows();
+        assert_eq!(rows[0].text, "Tier  -");
+        assert_eq!(rows[1], Row::new("Scene * 1 Wash", true));
+        assert_eq!(rows[2].text, "Moves Circle");
+        assert_eq!(rows[3].text, "Drop  in 8 bars");
     }
 }

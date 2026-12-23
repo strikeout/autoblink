@@ -1,65 +1,87 @@
-//! The pages of the OLED and the settings menu. The page keeps all the settings. The menu has
-//! only the settings that a user changes at the booth.
+//! The pages of the OLED and the input of the stick. The web page keeps all the settings. The box
+//! has only the settings and the controls that a user changes at the booth.
 //!
-//! Left and right flip the pages. On the Settings page, up and down move the cursor, and a push
-//! starts an edit. In an edit, up and down change the shown value, a push applies it, and left or
-//! right cancel it. A push of the stick never changes a setting by accident.
+//! Left and right flip the pages. After a flip, the name of the page shows for `TOAST_MS`.
+//! On Lights and Setup, up and down move the cursor, and a push starts an edit. In an edit, up and
+//! down change the shown value, a push applies it, and left or right cancel it. A push of the
+//! stick never changes a setting by accident. On DMX, up and down show the previous or the next
+//! 16 channels.
 //!
 //! The menu gives an `Action` for each change. The firmware sends the action through the same
-//! settings functions as the page, so the side effects stay the same.
+//! functions as the page commands, so the side effects stay the same.
 
+use crate::config::{
+    IDX_BEAT_CHANNEL, IDX_BRIGHTNESS, IDX_DMX_IN, IDX_DMX_MODE, IDX_MIC, IDX_ROTATE,
+};
 use crate::joystick::Input;
-use crate::screen::{pair, COLS};
+use crate::screen::{pair, Row, COLS};
 
-/// The lines of the display (6 lines of 10 pixels).
+/// The text rows of the display (6 rows of 10 pixels).
 pub const ROWS: usize = 6;
-/// Without an input for this time, an edit stops and the Settings page goes back to Main.
+/// Without an input for this time, an edit stops and the Setup page goes back to Now.
 const TIMEOUT_MS: u64 = 15_000;
+/// The name of the page shows for this time after a flip.
+const TOAST_MS: u64 = 1_000;
+/// The channels on one screen of the DMX page.
+pub const DMX_WINDOW: u16 = 16;
+/// The channels of a DMX universe.
+const UNIVERSE: u16 = 512;
+/// The width of the label column of the Lights page.
+pub const LABEL: usize = 6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Page {
-    /// The status screen with the large BPM.
+    /// The waveform, the beat and the energy of the room.
     #[default]
-    Main,
-    Decks,
-    Track,
+    Now,
+    /// The driver of the lights, the pin of the tier, and what the lights do.
+    Lights,
+    /// The DMX input next to the DMX output, 16 channels at a time.
     Dmx,
-    /// The DMX scene player: a push turns it on or off.
-    Scenes,
-    Network,
-    Settings,
+    Decks,
+    /// The beat source, the clock, the mic and the network.
+    Link,
+    Setup,
 }
 
 impl Page {
     /// The pages in the order of the right flips.
-    pub const ALL: [Page; 7] = [
-        Page::Main,
-        Page::Decks,
-        Page::Track,
+    pub const ALL: [Page; 6] = [
+        Page::Now,
+        Page::Lights,
         Page::Dmx,
-        Page::Scenes,
-        Page::Network,
-        Page::Settings,
+        Page::Decks,
+        Page::Link,
+        Page::Setup,
     ];
 
     pub fn title(self) -> &'static str {
         match self {
-            Page::Main => "Main",
-            Page::Decks => "Decks",
-            Page::Track => "Track",
+            Page::Now => "NOW",
+            Page::Lights => "LIGHTS",
             Page::Dmx => "DMX",
-            Page::Scenes => "Scenes",
-            Page::Network => "Network",
-            Page::Settings => "Settings",
+            Page::Decks => "DECKS",
+            Page::Link => "LINK",
+            Page::Setup => "SETUP",
         }
     }
 
-    /// The header line of the page: "< Decks         2/6 >". The arrows show the flips.
-    pub fn header(self) -> String {
+    /// The text of the toast after a flip: "LIGHTS            2/6".
+    pub fn toast(self) -> String {
         let n = Page::ALL.iter().position(|&p| p == self).unwrap_or(0) + 1;
-        let count = format!("{n}/{} >", Page::ALL.len());
-        format!("< {}", pair(self.title(), &count, COLS - 2))
+        pair(self.title(), &format!("{n}/{}", Page::ALL.len()), COLS)
     }
+}
+
+/// The value that an item changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    /// The setting with this index.
+    Setting(usize),
+    /// The driver of the lights: 0 Off, 1 Rules, 2 Auto.
+    Drive,
+    /// The pin of the tier: 0 auto, 1 calm, 2 groove, 3 peak.
+    Pin,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,41 +97,48 @@ pub enum Kind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Item {
     pub label: &'static str,
-    /// The index of the setting. 0 for an item without a setting.
-    pub idx: usize,
+    pub target: Target,
     pub kind: Kind,
 }
 
 const fn number(label: &'static str, idx: usize, lo: i64, hi: i64, step: i64) -> Item {
     Item {
         label,
-        idx,
+        target: Target::Setting(idx),
         kind: Kind::Number { lo, hi, step },
     }
 }
 
-/// The items of the Settings page. Each value applies only on a push, because a change of the
+const fn choice(label: &'static str, target: Target, n: i64) -> Item {
+    Item {
+        label,
+        target,
+        kind: Kind::Choice { n },
+    }
+}
+
+/// The items of the Lights page. The pin applies only while the autopilot drives the lights.
+pub const LIGHTS: [Item; 2] = [
+    choice("Drive", Target::Drive, 3),
+    choice("Pin", Target::Pin, 4),
+];
+
+/// The items of the Setup page. Each value applies only on a push, because a change of the
 /// device number makes the virtual CDJ join the network again.
-pub const ITEMS: [Item; 7] = [
+pub const SETUP: [Item; 9] = [
     number("Device Number", 2, 1, 15, 1),
     number("Note Channel", 9, 1, 16, 1),
-    Item {
-        label: "DMX Mode",
-        idx: 110,
-        kind: Kind::Choice { n: 4 },
-    },
+    choice("DMX Mode", Target::Setting(IDX_DMX_MODE), 4),
+    choice("DMX IN", Target::Setting(IDX_DMX_IN), 2),
+    choice("Mic", Target::Setting(IDX_MIC), 2),
     // ponytail: the beat channel steps by 1 (150 ms per step while held). Add an acceleration
     // if the users set high channels from the box.
-    number("DMX Beat Ch", 111, 1, 512, 1),
-    number("Brightness", 121, 1, 255, 16),
-    Item {
-        label: "Rotate 180",
-        idx: 120,
-        kind: Kind::Choice { n: 2 },
-    },
+    number("DMX Beat Ch", IDX_BEAT_CHANNEL, 1, 512, 1),
+    number("Brightness", IDX_BRIGHTNESS, 1, 255, 16),
+    choice("Rotate 180", Target::Setting(IDX_ROTATE), 2),
     Item {
         label: "Restart",
-        idx: 0,
+        target: Target::Setting(0),
         kind: Kind::Restart,
     },
 ];
@@ -122,19 +151,26 @@ pub enum Action {
         idx: usize,
         value: i64,
     },
-    /// Turn the DMX scene player on or off.
-    ToggleScenes,
+    /// Set the driver of the lights: 0 Off, 1 Rules, 2 Auto.
+    Drive(u8),
+    /// Pin a tier: 0 auto, 1 calm, 2 groove, 3 peak.
+    Pin(u8),
     Restart,
 }
 
 #[derive(Debug, Default)]
 pub struct Menu {
     page: usize,
-    sel: usize,
-    /// The shown value of the edit of `ITEMS[sel]`.
+    /// The cursor of the Lights page and of the Setup page.
+    sel: [usize; 2],
+    /// The shown value of the edit of the item at the cursor.
     edit: Option<i64>,
     confirm: bool,
     last_ms: u64,
+    /// The time of the last flip.
+    flip_ms: Option<u64>,
+    /// The first channel of the DMX page, 0 to 496.
+    dmx_from: u16,
 }
 
 impl Menu {
@@ -146,103 +182,168 @@ impl Menu {
         Page::ALL[self.page]
     }
 
-    /// Stops an edit or a confirmation, and leaves the Settings page, after `TIMEOUT_MS` without
-    /// an input. The other pages stay, so that a user can keep the Decks page open.
+    /// The page whose name shows as a toast, during `TOAST_MS` after a flip.
+    pub fn toast(&self, now_ms: u64) -> Option<Page> {
+        self.flip_ms
+            .filter(|&t| now_ms.saturating_sub(t) < TOAST_MS)
+            .map(|_| self.page())
+    }
+
+    /// The first channel of the DMX page, 0 for channel 1.
+    pub fn dmx_from(&self) -> u16 {
+        self.dmx_from
+    }
+
+    /// The items of the shown page, and the index of its cursor.
+    fn list(&self) -> Option<(&'static [Item], usize)> {
+        match self.page() {
+            Page::Lights => Some((&LIGHTS, 0)),
+            Page::Setup => Some((&SETUP, 1)),
+            _ => None,
+        }
+    }
+
+    /// The number of items that the cursor can reach. The pin needs the autopilot.
+    fn reach(items: &[Item], current: &impl Fn(Target) -> i64) -> usize {
+        if items[0].target == Target::Drive && current(Target::Drive) != 2 {
+            1
+        } else {
+            items.len()
+        }
+    }
+
+    /// Stops an edit or a confirmation, and leaves the Setup page, after `TIMEOUT_MS` without an
+    /// input. The other pages stay, so that a user can keep the DMX page open.
     pub fn tick(&mut self, now_ms: u64) {
         if now_ms.saturating_sub(self.last_ms) < TIMEOUT_MS {
             return;
         }
         self.edit = None;
         self.confirm = false;
-        if self.page() == Page::Settings {
+        if self.page() == Page::Setup {
             self.page = 0;
         }
     }
 
-    /// Takes one input. `current` gives the present value of a setting.
+    /// Takes one input. `current` gives the present value of a target.
     pub fn input(
         &mut self,
         input: Input,
         now_ms: u64,
-        current: impl Fn(usize) -> i64,
+        current: impl Fn(Target) -> i64,
     ) -> Option<Action> {
         self.last_ms = now_ms;
-        let item = ITEMS[self.sel];
         if self.confirm {
             self.confirm = false;
             return (input == Input::Select).then_some(Action::Restart);
         }
-        if let Some(v) = self.edit {
+        if let Some((items, list)) = self.list() {
+            let reach = Self::reach(items, &current);
+            let sel = &mut self.sel[list];
+            *sel = (*sel).min(reach - 1);
+            let item = items[*sel];
+            if let Some(v) = self.edit {
+                match input {
+                    Input::Select => {
+                        self.edit = None;
+                        return Some(match item.target {
+                            Target::Setting(idx) => Action::Set { idx, value: v },
+                            Target::Drive => Action::Drive(v as u8),
+                            Target::Pin => Action::Pin(v as u8),
+                        });
+                    }
+                    Input::Left | Input::Right => self.edit = None,
+                    Input::Up | Input::Down => {
+                        let up = input == Input::Up;
+                        self.edit = Some(match item.kind {
+                            Kind::Number { lo, hi, step } => {
+                                (if up { v + step } else { v - step }).clamp(lo, hi)
+                            }
+                            Kind::Choice { n } => (v + if up { 1 } else { n - 1 }) % n,
+                            Kind::Restart => v,
+                        });
+                    }
+                }
+                return None;
+            }
             match input {
-                Input::Select => {
-                    self.edit = None;
-                    return Some(Action::Set {
-                        idx: item.idx,
-                        value: v,
-                    });
-                }
-                Input::Left | Input::Right => self.edit = None,
-                Input::Up | Input::Down => {
-                    let up = input == Input::Up;
-                    self.edit = Some(match item.kind {
-                        Kind::Number { lo, hi, step } => {
-                            (if up { v + step } else { v - step }).clamp(lo, hi)
-                        }
-                        Kind::Choice { n } => (v + if up { 1 } else { n - 1 }) % n,
-                        Kind::Restart => v,
-                    });
-                }
+                Input::Up => *sel = (*sel + reach - 1) % reach,
+                Input::Down => *sel = (*sel + 1) % reach,
+                Input::Select => match item.kind {
+                    Kind::Restart => self.confirm = true,
+                    _ => self.edit = Some(current(item.target)),
+                },
+                Input::Left | Input::Right => self.flip(input, now_ms),
             }
             return None;
         }
-        let n = Page::ALL.len();
         match input {
-            Input::Left => self.page = (self.page + n - 1) % n,
-            Input::Right => self.page = (self.page + 1) % n,
-            Input::Select if self.page() == Page::Scenes => return Some(Action::ToggleScenes),
-            _ if self.page() != Page::Settings => {}
-            Input::Up => self.sel = (self.sel + ITEMS.len() - 1) % ITEMS.len(),
-            Input::Down => self.sel = (self.sel + 1) % ITEMS.len(),
-            Input::Select => match item.kind {
-                Kind::Restart => self.confirm = true,
-                _ => self.edit = Some(current(item.idx)),
-            },
+            Input::Left | Input::Right => self.flip(input, now_ms),
+            Input::Up if self.page() == Page::Dmx => {
+                self.dmx_from = (self.dmx_from + UNIVERSE - DMX_WINDOW) % UNIVERSE;
+            }
+            Input::Down if self.page() == Page::Dmx => {
+                self.dmx_from = (self.dmx_from + DMX_WINDOW) % UNIVERSE;
+            }
+            _ => {}
         }
         None
     }
 
-    /// Makes the lines of the Settings page. `text` gives the shown text of a value of a setting.
-    pub fn lines(
+    fn flip(&mut self, input: Input, now_ms: u64) {
+        let n = Page::ALL.len();
+        self.page = if input == Input::Left {
+            (self.page + n - 1) % n
+        } else {
+            (self.page + 1) % n
+        };
+        self.flip_ms = Some(now_ms);
+    }
+
+    /// Makes the item rows of the Lights page or the Setup page. The row at the cursor is
+    /// inverted. `text` gives the shown text of a value.
+    pub fn rows(
         &self,
-        text: impl Fn(usize, i64) -> String,
-        current: impl Fn(usize) -> i64,
-    ) -> Vec<String> {
-        let mut out = vec![Page::Settings.header()];
+        text: impl Fn(Target, i64) -> String,
+        current: impl Fn(Target) -> i64,
+    ) -> Vec<Row> {
         if self.confirm {
-            out.extend(
-                [
-                    "Restart the box?",
-                    "",
-                    "Push: restart",
-                    "Left/right: cancel",
-                ]
-                .map(String::from),
-            );
-            return out;
+            return [
+                "Restart the box?",
+                "",
+                "Push: restart",
+                "Left/right: cancel",
+            ]
+            .map(|t| Row::new(t, false))
+            .into();
         }
-        let shown = ROWS - 1;
-        let first = self.sel.saturating_sub(shown - 1).min(ITEMS.len() - shown);
-        for (i, item) in ITEMS.iter().enumerate().skip(first).take(shown) {
-            let mark = if i == self.sel { ">" } else { " " };
-            let value = match (i == self.sel, self.edit, item.kind) {
-                (_, _, Kind::Restart) => String::new(),
-                (true, Some(v), _) => format!("[{}]", text(item.idx, v)),
-                _ => text(item.idx, current(item.idx)),
-            };
-            let line = format!("{mark}{}", pair(item.label, &value, COLS - 1));
-            out.push(line.trim_end().into());
-        }
-        out
+        let Some((items, list)) = self.list() else {
+            return Vec::new();
+        };
+        let reach = Self::reach(items, &current);
+        let sel = self.sel[list].min(reach - 1);
+        let first = sel
+            .saturating_sub(ROWS - 1)
+            .min(items.len().saturating_sub(ROWS));
+        items
+            .iter()
+            .enumerate()
+            .skip(first)
+            .take(ROWS)
+            .map(|(i, item)| {
+                let value = match (i == sel, self.edit, item.kind) {
+                    (_, _, Kind::Restart) => String::new(),
+                    _ if i >= reach => "-".into(),
+                    (true, Some(v), _) => format!("[{}]", text(item.target, v)),
+                    _ => text(item.target, current(item.target)),
+                };
+                let line = match self.page() {
+                    Page::Lights => format!("{:<LABEL$}{value}", item.label),
+                    _ => pair(item.label, &value, COLS),
+                };
+                Row::new(line.trim_end(), i == sel)
+            })
+            .collect()
     }
 }
 
@@ -250,15 +351,21 @@ impl Menu {
 mod tests {
     use super::*;
 
-    fn text(_: usize, v: i64) -> String {
+    fn text(_: Target, v: i64) -> String {
         v.to_string()
     }
 
-    /// A menu on the Settings page.
-    fn settings() -> Menu {
+    /// The values of a box with the autopilot on and all the settings at `v`.
+    fn auto(v: i64) -> impl Fn(Target) -> i64 {
+        move |t| if t == Target::Drive { 2 } else { v }
+    }
+
+    /// A menu on page `p`.
+    fn on(p: Page) -> Menu {
         let mut m = Menu::new();
-        assert_eq!(m.input(Input::Left, 0, |_| 7), None);
-        assert_eq!(m.page(), Page::Settings);
+        while m.page() != p {
+            m.input(Input::Right, 0, |_| 0);
+        }
         m
     }
 
@@ -270,36 +377,88 @@ mod tests {
             assert_eq!(m.page(), *p);
         }
         m.input(Input::Right, 0, |_| 0);
-        assert_eq!(m.page(), Page::Main);
-        // Up, down and a push do nothing on an info page.
-        m.input(Input::Right, 0, |_| 0);
-        for i in [Input::Up, Input::Down, Input::Select] {
-            assert_eq!(m.input(i, 0, |_| 0), None);
-            assert_eq!(m.page(), Page::Decks);
+        assert_eq!(m.page(), Page::Now);
+        m.input(Input::Left, 0, |_| 0);
+        assert_eq!(m.page(), Page::Setup);
+    }
+
+    #[test]
+    fn up_down_and_push_do_nothing_on_an_info_page() {
+        for p in [Page::Now, Page::Decks, Page::Link] {
+            let mut m = on(p);
+            for i in [Input::Up, Input::Down, Input::Select] {
+                assert_eq!(m.input(i, 0, |_| 0), None);
+                assert_eq!(m.page(), p);
+            }
         }
     }
 
     #[test]
-    fn a_push_on_the_scenes_page_toggles_the_player() {
+    fn the_toast_shows_the_page_after_a_flip() {
         let mut m = Menu::new();
-        for _ in 0..4 {
-            m.input(Input::Right, 0, |_| 0);
-        }
-        assert_eq!(m.page(), Page::Scenes);
-        assert_eq!(m.input(Input::Select, 1, |_| 0), Some(Action::ToggleScenes));
-        assert_eq!(m.page(), Page::Scenes);
+        assert_eq!(m.toast(0), None);
+        m.input(Input::Right, 5_000, |_| 0);
+        assert_eq!(m.toast(5_999), Some(Page::Lights));
+        assert_eq!(m.toast(6_000), None);
+        assert_eq!(Page::Lights.toast(), "LIGHTS            2/6");
+        assert_eq!(Page::Lights.toast().len(), COLS);
+    }
+
+    #[test]
+    fn the_dmx_page_steps_16_channels_and_wraps() {
+        let mut m = on(Page::Dmx);
+        assert_eq!(m.dmx_from(), 0);
+        m.input(Input::Down, 0, |_| 0);
+        assert_eq!(m.dmx_from(), 16);
+        m.input(Input::Up, 0, |_| 0);
+        m.input(Input::Up, 0, |_| 0);
+        assert_eq!(m.dmx_from(), 496);
+        m.input(Input::Down, 0, |_| 0);
+        assert_eq!(m.dmx_from(), 0);
+    }
+
+    #[test]
+    fn the_lights_page_sets_the_driver_and_the_pin() {
+        let mut m = on(Page::Lights);
+        // Drive: Auto, push, down to Rules, push.
+        assert_eq!(m.input(Input::Select, 1, auto(0)), None);
+        m.input(Input::Down, 2, auto(0));
+        assert_eq!(m.rows(text, auto(0))[0].text, "Drive [1]");
+        assert_eq!(m.input(Input::Select, 3, auto(0)), Some(Action::Drive(1)));
+        // Pin: down to the pin, push, up twice, push.
+        m.input(Input::Down, 4, auto(0));
+        m.input(Input::Select, 5, auto(0));
+        m.input(Input::Up, 6, auto(0));
+        m.input(Input::Up, 7, auto(0));
+        assert_eq!(m.input(Input::Select, 8, auto(0)), Some(Action::Pin(2)));
+        let rows = m.rows(text, auto(0));
+        assert_eq!(rows.len(), 2);
+        assert!(!rows[0].inverted && rows[1].inverted);
+    }
+
+    #[test]
+    fn the_pin_needs_the_autopilot() {
+        let mut m = on(Page::Lights);
+        let rules = |t| if t == Target::Drive { 1 } else { 0 };
+        m.input(Input::Down, 1, rules);
+        let rows = m.rows(text, rules);
+        assert!(rows[0].inverted);
+        assert_eq!(rows[1].text, "Pin   -");
+        assert_eq!(m.input(Input::Select, 2, rules), None);
+        assert_eq!(m.input(Input::Select, 3, rules), Some(Action::Drive(1)));
     }
 
     #[test]
     fn a_value_applies_only_on_the_push() {
-        let mut m = settings();
+        let mut m = on(Page::Setup);
         // The cursor starts on Device Number.
         assert_eq!(m.input(Input::Select, 1, |_| 7), None);
         assert_eq!(m.input(Input::Up, 2, |_| 7), None);
         assert_eq!(m.input(Input::Up, 3, |_| 7), None);
-        let lines = m.lines(text, |_| 7);
-        assert!(lines[1].starts_with(">Device Number"));
-        assert!(lines[1].ends_with("[9]"));
+        let rows = m.rows(text, |_| 7);
+        assert!(rows[0].inverted);
+        assert!(rows[0].text.starts_with("Device Number"));
+        assert!(rows[0].text.ends_with("[9]"));
         assert_eq!(
             m.input(Input::Select, 4, |_| 7),
             Some(Action::Set { idx: 2, value: 9 })
@@ -317,20 +476,20 @@ mod tests {
 
     #[test]
     fn left_or_right_cancels_an_edit_and_stays_on_the_page() {
-        let mut m = settings();
+        let mut m = on(Page::Setup);
         m.input(Input::Down, 1, |_| 0);
         m.input(Input::Down, 2, |_| 0);
         m.input(Input::Select, 3, |_| 2);
         m.input(Input::Down, 4, |_| 2);
-        assert!(m.lines(text, |_| 2)[3].ends_with("[1]"));
+        assert!(m.rows(text, |_| 2)[2].text.ends_with("[1]"));
         assert_eq!(m.input(Input::Left, 5, |_| 2), None);
-        assert_eq!(m.page(), Page::Settings);
-        assert!(m.lines(text, |_| 2)[3].ends_with('2'));
+        assert_eq!(m.page(), Page::Setup);
+        assert!(m.rows(text, |_| 2)[2].text.ends_with('2'));
     }
 
     #[test]
     fn a_choice_wraps_around() {
-        let mut m = settings();
+        let mut m = on(Page::Setup);
         m.input(Input::Down, 1, |_| 0);
         m.input(Input::Down, 2, |_| 0);
         m.input(Input::Select, 3, |_| 3);
@@ -343,44 +502,38 @@ mod tests {
 
     #[test]
     fn restart_needs_a_confirmation() {
-        let mut m = settings();
+        let mut m = on(Page::Setup);
         m.input(Input::Up, 1, |_| 0);
         assert_eq!(m.input(Input::Select, 2, |_| 0), None);
-        assert_eq!(m.lines(text, |_| 0)[1], "Restart the box?");
+        assert_eq!(m.rows(text, |_| 0)[0].text, "Restart the box?");
         assert_eq!(m.input(Input::Right, 3, |_| 0), None);
-        assert_eq!(m.page(), Page::Settings);
+        assert_eq!(m.page(), Page::Setup);
         m.input(Input::Select, 4, |_| 0);
         assert_eq!(m.input(Input::Select, 5, |_| 0), Some(Action::Restart));
     }
 
     #[test]
-    fn the_timeout_stops_an_edit_and_leaves_the_settings() {
-        let mut m = settings();
+    fn the_timeout_stops_an_edit_and_leaves_the_setup() {
+        let mut m = on(Page::Setup);
         m.input(Input::Select, 1, |_| 7);
         m.tick(15_000);
-        assert_eq!(m.page(), Page::Settings);
+        assert_eq!(m.page(), Page::Setup);
         m.tick(15_001);
-        assert_eq!(m.page(), Page::Main);
-        // An info page stays.
-        let mut m = Menu::new();
-        m.input(Input::Right, 1, |_| 0);
+        assert_eq!(m.page(), Page::Now);
+        // Another page stays.
+        let mut m = on(Page::Dmx);
         m.tick(60_000);
-        assert_eq!(m.page(), Page::Decks);
+        assert_eq!(m.page(), Page::Dmx);
     }
 
     #[test]
     fn the_list_scrolls_to_the_selected_item() {
-        let mut m = settings();
+        let mut m = on(Page::Setup);
         m.input(Input::Up, 1, |_| 0);
-        let lines = m.lines(text, |_| 0);
-        assert_eq!(lines.len(), ROWS);
-        assert_eq!(lines[ROWS - 1], ">Restart");
-        assert!(lines.iter().all(|l| l.chars().count() <= COLS));
-    }
-
-    #[test]
-    fn the_header_shows_the_page_and_the_arrows() {
-        assert_eq!(Page::Decks.header(), "< Decks         2/7 >");
-        assert_eq!(Page::Decks.header().len(), COLS);
+        let rows = m.rows(text, |_| 0);
+        assert_eq!(rows.len(), ROWS);
+        assert_eq!(rows[ROWS - 1].text, "Restart");
+        assert!(rows[ROWS - 1].inverted);
+        assert!(rows.iter().all(|r| r.text.chars().count() <= COLS));
     }
 }
