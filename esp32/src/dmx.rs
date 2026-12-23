@@ -16,7 +16,7 @@
 //! `autoblink_core_dmx::Merge`. In Merge, the highest desk Dimmer scales the box Dimmer, and the
 //! other channels use HTP or LTP. Then the room level of the box applies to the result.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -234,6 +234,8 @@ pub struct DmxLive {
     pub strobe_hold: AtomicBool,
     /// True while the page holds the whole room dark.
     pub blackout: AtomicBool,
+    /// The first channel of the DMX page of the OLED, 0 for channel 1. The `ui` thread sets it.
+    pub view_from: AtomicU16,
 }
 
 impl Default for DmxLive {
@@ -242,6 +244,7 @@ impl Default for DmxLive {
             master: AtomicU8::new(255),
             strobe_hold: AtomicBool::new(false),
             blackout: AtomicBool::new(false),
+            view_from: AtomicU16::new(0),
         }
     }
 }
@@ -311,6 +314,20 @@ pub struct DmxStatus {
     pub in_recent: Vec<(u16, u8, u32)>,
     /// The last changed channels of the output, in the same form as `in_recent`.
     pub out_recent: Vec<(u16, u8, u32)>,
+    /// The channels that the DMX page of the OLED shows. The page of the browser does not get them.
+    #[serde(skip)]
+    pub view: DmxView,
+}
+
+/// 16 channels of the input and the output, for the DMX page of the OLED.
+#[derive(Default, Clone, Copy)]
+pub struct DmxView {
+    /// The first channel, 0 for channel 1.
+    pub from: u16,
+    /// The highest value of the desks in the merge.
+    pub input: [u8; 16],
+    /// The values on the wire. All 0 while the output is off.
+    pub output: [u8; 16],
 }
 
 /// Starts the `dmx` thread. Returns the queue for the messages to the thread.
@@ -825,6 +842,22 @@ fn run(
             s.last_change = out_log.newest();
             in_log.recent(now_ms, &mut s.in_recent);
             out_log.recent(now_ms, &mut s.out_recent);
+            let from = state.dmx_live.view_from.load(Ordering::Relaxed);
+            let at = usize::from(from).min(UNIVERSE - 16);
+            let mut view = DmxView {
+                from,
+                ..Default::default()
+            };
+            let desks = [din.input(merged[DESK_IN]), net.input(merged[DESK_NET])];
+            for (frame, n) in desks.into_iter().flatten() {
+                for (v, &c) in view.input.iter_mut().zip(&frame[at..n.max(at)]) {
+                    *v = c.max(*v);
+                }
+            }
+            if send {
+                view.output.copy_from_slice(&shown[at..at + 16]);
+            }
+            s.view = view;
         }
         // The next write comes one period after this write.
         next_send = Instant::now() + Duration::from_micros(u64::from(period_us));

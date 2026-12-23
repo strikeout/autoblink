@@ -11,24 +11,21 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use autoblink_core_dbserver::phrase_status;
+use autoblink_core_dbserver::{phrase_status, PhraseKind};
 use autoblink_core_midi::scenes::{Event, ScenesConfig};
 use autoblink_core_midi::MidiConfig;
 use autoblink_core_prolink::Deck;
-use autoblink_core_ui::config::{IDX_BEAT_CHANNEL, IDX_BRIGHTNESS, IDX_DMX_MODE, IDX_ROTATE};
+use autoblink_core_ui::config::{
+    IDX_BEAT_CHANNEL, IDX_BRIGHTNESS, IDX_DMX_IN, IDX_DMX_MODE, IDX_MIC, IDX_ROTATE,
+};
+use autoblink_core_ui::draw::{self, Screen};
 use autoblink_core_ui::joystick;
-use autoblink_core_ui::menu::{Action, Menu, Page};
+use autoblink_core_ui::menu::{Action, Menu, Page, Target};
 use autoblink_core_ui::screen::{
-    decks_lines, dmx_lines, event_name, lines, network_lines, scenes_lines, track_lines, DeckRow,
-    DmxInfo, Lines, Snapshot, TrackInfo,
+    self, column, event_name, link_rows, mic_text, pin_text, preset_name, scene_text, DeckRow,
+    Drive, Lights, Meter, Now, Wave,
 };
 use autoblink_core_ui::{BoxConfig, DmxMode};
-use embedded_graphics::mono_font::ascii::{FONT_10X20, FONT_6X10};
-use embedded_graphics::mono_font::MonoTextStyle;
-use embedded_graphics::pixelcolor::BinaryColor;
-use embedded_graphics::prelude::*;
-use embedded_graphics::primitives::{PrimitiveStyle, Rectangle};
-use embedded_graphics::text::{Baseline, Text};
 use esp_idf_svc::hal::adc::attenuation::DB_12;
 use esp_idf_svc::hal::adc::oneshot::config::AdcChannelConfig;
 use esp_idf_svc::hal::adc::oneshot::{AdcChannelDriver, AdcDriver};
@@ -58,7 +55,7 @@ const TICK: Duration = Duration::from_millis(20);
 /// full frame over I2C at 400 kHz takes about 25 ms.
 const FRAME_TICKS: u32 = 10;
 
-/// The Scenes page shows a flash for at least this time, so that a short flash is visible.
+/// The Lights page shows a flash for at least this time, so that a short flash is visible.
 const FLASH_SHOW_MS: u64 = 300;
 
 /// The I2C addresses of an SSD1306 or SSD1315 module.
@@ -87,32 +84,55 @@ struct Values {
 }
 
 impl Values {
-    /// The present value of a setting of the menu.
-    fn number(&self, idx: usize) -> i64 {
+    /// The present value of an item of the menu.
+    fn number(&self, state: &State, t: Target) -> i64 {
         let cfg = || self.box_cfg.lock().unwrap().clone();
-        match idx {
-            2 => self.device.load(Ordering::Relaxed).into(),
-            9 => i64::from(self.midi.lock().unwrap().note_channel) + 1,
-            IDX_DMX_MODE => {
+        match t {
+            Target::Drive => self.drive(state).value(),
+            Target::Pin => screen::pin_value(auto(state).pinned),
+            Target::Setting(2) => self.device.load(Ordering::Relaxed).into(),
+            Target::Setting(9) => i64::from(self.midi.lock().unwrap().note_channel) + 1,
+            Target::Setting(IDX_DMX_MODE) => {
                 let mode = cfg().dmx_mode;
                 DmxMode::ALL.iter().position(|&m| m == mode).unwrap_or(0) as i64
             }
-            IDX_BEAT_CHANNEL => cfg().beat_channel.into(),
-            IDX_ROTATE => cfg().rotate.into(),
-            IDX_BRIGHTNESS => cfg().brightness.into(),
-            _ => 0,
+            Target::Setting(IDX_BEAT_CHANNEL) => cfg().beat_channel.into(),
+            Target::Setting(IDX_DMX_IN) => cfg().dmx_in.into(),
+            Target::Setting(IDX_MIC) => cfg().mic.into(),
+            Target::Setting(IDX_ROTATE) => cfg().rotate.into(),
+            Target::Setting(IDX_BRIGHTNESS) => cfg().brightness.into(),
+            Target::Setting(_) => 0,
         }
     }
 
-    /// The shown text of the value `v` of a setting.
-    fn text(&self, idx: usize, v: i64) -> String {
-        match idx {
-            IDX_DMX_MODE => DmxMode::ALL
+    /// The driver of the lights, as the driver bar of the page shows it.
+    fn drive(&self, state: &State) -> Drive {
+        #[cfg(feature = "dmx")]
+        if state.show.lock().unwrap().auto.on {
+            return Drive::Auto;
+        }
+        #[cfg(not(feature = "dmx"))]
+        let _ = state;
+        if self.scenes.lock().unwrap().enabled {
+            Drive::Rules
+        } else {
+            Drive::Off
+        }
+    }
+
+    /// The shown text of the value `v` of an item.
+    fn text(&self, t: Target, v: i64) -> String {
+        match t {
+            Target::Drive => Drive::from_value(v).label().into(),
+            Target::Pin => pin_text(v).into(),
+            Target::Setting(IDX_DMX_MODE) => DmxMode::ALL
                 .get(v as usize)
                 .map_or("?", |m| m.label())
                 .into(),
-            IDX_ROTATE => if v != 0 { "On" } else { "Off" }.into(),
-            _ => v.to_string(),
+            Target::Setting(IDX_DMX_IN | IDX_MIC | IDX_ROTATE) => {
+                if v != 0 { "On" } else { "Off" }.into()
+            }
+            Target::Setting(_) => v.to_string(),
         }
     }
 }
@@ -127,7 +147,7 @@ pub fn start(
     settings: Arc<Mutex<Settings>>,
 ) -> anyhow::Result<()> {
     let mut i2c = I2cDriver::new(i2c, sda, scl, &I2cConfig::new().baudrate(Hertz(400_000)))?;
-    let (values, network) = {
+    let (values, ssid) = {
         let s = settings.lock().unwrap();
         let values = Values {
             device: s.device_number.clone(),
@@ -135,20 +155,17 @@ pub fn start(
             box_cfg: s.box_cfg.clone(),
             scenes: s.scenes.clone(),
         };
-        // The WiFi settings apply after a restart, so the start values stay right.
-        let mut network = vec![format!("AP {}", s.ssid()), format!("Page {AP_IP}")];
-        if let Some((join, _)) = s.join() {
-            network.push(format!("Join {join}"));
-        }
-        (values, network)
+        // The WiFi settings apply after a restart, so the start value stays right.
+        (values, s.ssid().to_string())
     };
-    // 1.32.3 used 4876 bytes of the stack (/mem). 6.5 KB keeps a margin of 1.5 KB.
-    crate::spawn_rt(c"ui", 6656, 3, Some(Core::Core0), move || {
+    // 1.32.3 used 4876 bytes of the stack (/mem). The waveform and the drawing code of 1.47.0 add
+    // about 1 KB (an estimate). Measure it again with /mem on the Now page.
+    crate::spawn_rt(c"ui", 7680, 3, Some(Core::Core0), move || {
         let ui = Ui {
             state: &state,
             settings: &settings,
             values: &values,
-            network: &network,
+            ssid: &ssid,
         };
         let mut warned = false;
         loop {
@@ -199,8 +216,8 @@ struct Ui<'a> {
     state: &'a State,
     settings: &'a Mutex<Settings>,
     values: &'a Values,
-    /// The fixed lines of the network page.
-    network: &'a [String],
+    /// The name of the own WiFi network.
+    ssid: &'a str,
 }
 
 impl Ui<'_> {
@@ -245,21 +262,20 @@ impl Ui<'_> {
             });
             // A flash can be shorter than one frame. The thread looks for it at each tick and
             // shows it for `FLASH_SHOW_MS`.
-            if menu.page() == Page::Scenes {
+            if menu.page() == Page::Lights {
                 if let Some(p) = self.state.midi.lock().unwrap().scene.flash {
                     shown_flash = Some((p, now));
                 }
             }
             if let Some(input) = input {
                 active = Instant::now();
-                self.apply(menu.input(input, now, |idx| self.values.number(idx)));
+                self.apply(menu.input(input, now, |t| self.values.number(self.state, t)));
                 // Draw the change at once.
                 tick = 0;
             }
             menu.tick(now);
             if tick % FRAME_TICKS == 0 {
-                let snap = snapshot(self.state);
-                if snap.playing {
+                if is_playing(self.state) {
                     active = Instant::now();
                 }
                 let (want_rotate, want_brightness) = {
@@ -296,7 +312,7 @@ impl Ui<'_> {
                 let flash = shown_flash
                     .filter(|&(_, t)| now.saturating_sub(t) < FLASH_SHOW_MS)
                     .map(|f| f.0);
-                self.draw_page(&mut display, &menu, &snap, flash);
+                self.draw_page(&mut display, &menu, flash);
                 result = result.and(display.flush());
                 // Log only the change, not each frame. A loose wire can fail each frame.
                 if result.is_err() != failed {
@@ -313,53 +329,153 @@ impl Ui<'_> {
     }
 
     /// Draws the page of the menu. Only the data of that page is read from the state.
-    fn draw_page(
-        &self,
-        display: &mut Display<'_>,
-        menu: &Menu,
-        snap: &Snapshot,
-        flash: Option<u8>,
-    ) {
-        let text = match menu.page() {
-            Page::Main => return draw(display, &lines(snap)),
-            Page::Decks => decks_lines(&deck_rows(self.state)),
-            Page::Track => {
-                let (info, progress) = track_info(self.state);
-                if let Some(p) = progress {
-                    // The phrase bar under the last line.
-                    let _ = Rectangle::new(Point::new(0, 61), Size::new((128.0 * p) as u32, 2))
-                        .into_styled(PrimitiveStyle::with_fill(BinaryColor::On))
-                        .draw(display);
-                }
-                track_lines(snap.master, info.as_ref())
+    fn draw_page(&self, display: &mut Display<'_>, menu: &Menu, flash: Option<u8>) {
+        let state = self.state;
+        let toast = menu.toast(state.now_ms());
+        let rows = || {
+            menu.rows(
+                |t, v| self.values.text(t, v),
+                |t| self.values.number(state, t),
+            )
+        };
+        match menu.page() {
+            Page::Now => {
+                let now = now_view(state, self.values.drive(state));
+                draw::screen(display, &Screen::Now(&now), toast);
+            }
+            Page::Lights => {
+                let info = self.lights(flash);
+                draw::screen(display, &Screen::Lights(&rows(), &info), toast);
             }
             Page::Dmx => {
-                // One lock only. A second lock in the same statement waits for the first
-                // forever, and the web server then waits for the settings too.
-                let cfg = self.values.box_cfg.lock().unwrap().clone();
-                dmx_lines(&DmxInfo {
-                    mode: cfg.dmx_mode.label(),
-                    beat_channel: cfg.beat_channel,
-                    input: snap.dmx,
-                    last_change: dmx_last_change(self.state),
-                })
+                #[cfg(feature = "dmx")]
+                draw::screen(
+                    display,
+                    &Screen::Dmx(&self.dmx_view(menu.dmx_from())),
+                    toast,
+                );
+                #[cfg(not(feature = "dmx"))]
+                {
+                    let text = [screen::Row::new("No DMX in this build", false)];
+                    draw::screen(display, &Screen::Rows(&text), toast);
+                }
             }
-            Page::Scenes => {
-                // Each lock alone. The text is built under the scenes lock: a copy of the scenes
-                // every 200 ms gives many heap blocks.
-                let status = self.state.midi.lock().unwrap().scene;
-                scenes_lines(&self.values.scenes.lock().unwrap(), &status, flash)
-            }
-            Page::Network => {
-                let iface = self.state.iface.lock().unwrap().clone();
-                network_lines(self.network, &iface, snap.blinks)
-            }
-            Page::Settings => menu.lines(
-                |idx, v| self.values.text(idx, v),
-                |idx| self.values.number(idx),
-            ),
+            Page::Decks => draw::screen(display, &Screen::Decks(&deck_rows(state)), toast),
+            Page::Link => draw::screen(display, &Screen::Rows(&self.link()), toast),
+            Page::Setup => draw::screen(display, &Screen::Rows(&rows()), toast),
+        }
+    }
+
+    /// The info rows of the Lights page. Each lock is taken alone.
+    fn lights(&self, flash: Option<u8>) -> Lights {
+        let a = auto(self.state);
+        let status = self.state.midi.lock().unwrap().scene;
+        // The text is built under the scenes lock: a copy of the scenes every 200 ms gives many
+        // heap blocks.
+        let (scene, flash) = {
+            let cfg = self.values.scenes.lock().unwrap();
+            (
+                scene_text(&cfg, &status),
+                flash.map(|p| preset_name(&cfg, p)),
+            )
         };
-        draw_menu(display, &text);
+        Lights {
+            meter: a.meter,
+            scene,
+            flash,
+            moves: moves(self.state),
+            drop_bars: a.drop_bars,
+        }
+    }
+
+    /// The DMX page from channel `from` + 1.
+    #[cfg(feature = "dmx")]
+    fn dmx_view(&self, from: u16) -> screen::Dmx {
+        use autoblink_core_dmx::{Proto, SourceState};
+        let word = |s: Option<SourceState>| {
+            s.map(|s| match s {
+                SourceState::Live => "live",
+                SourceState::Held => "held",
+                SourceState::Fading => "fading",
+                SourceState::Black => "black",
+            })
+        };
+        self.state.dmx_live.view_from.store(from, Ordering::Relaxed);
+        // One lock only. A second lock in the same statement can wait for the first forever.
+        let (mode, dmx_in) = {
+            let cfg = self.values.box_cfg.lock().unwrap();
+            (cfg.dmx_mode.label(), cfg.dmx_in)
+        };
+        let s = self.state.dmx_status.lock().unwrap();
+        let net = screen::desk_text(true, word(s.hold), s.merged[1]);
+        let net = match s.source {
+            Some(Proto::Artnet) => format!("Art-Net {net}"),
+            Some(Proto::Sacn) => format!("sACN {net}"),
+            // The network desk is never DMX IN.
+            Some(Proto::DmxIn) | None => net,
+        };
+        let din = screen::desk_text(dmx_in, word(s.in_hold), s.merged[0]);
+        // After a step of the stick, the `dmx` thread needs one frame for the new channels.
+        let view = Some(s.view).filter(|v| v.from == from).unwrap_or_default();
+        screen::Dmx {
+            head: screen::dmx_head(mode, &din, &net),
+            from,
+            input: view.input,
+            output: view.output,
+            last: s.last_change,
+        }
+    }
+
+    fn link(&self) -> Vec<screen::Row> {
+        let state = self.state;
+        let master = state.tracker.lock().unwrap().master().map(|d| d.num);
+        let beat = match master {
+            _ if state.mic_master.load(Ordering::Relaxed) => "Mic".into(),
+            Some(n) => format!("Deck {n}"),
+            None => "none".into(),
+        };
+        let clock = state.midi.lock().unwrap().clock_state;
+        let mic = {
+            let m = state.mic.lock().unwrap();
+            mic_text(m.enabled, m.state.label(), m.confidence, m.offset_ms)
+        };
+        let iface = state.iface.lock().unwrap().clone();
+        let problem = screen::problem(crate::led::blinks(state));
+        link_rows(
+            &beat,
+            clock,
+            &mic,
+            &iface,
+            self.ssid,
+            &AP_IP.to_string(),
+            problem,
+        )
+    }
+
+    /// Sets the driver of the lights, like the driver bar of the page.
+    fn set_drive(&self, drive: Drive) {
+        log::info!("Lights driver {} from the OLED", drive.label());
+        #[cfg(feature = "dmx")]
+        {
+            let on = drive == Drive::Auto;
+            let mut show = self.state.show.lock().unwrap();
+            if show.auto.on != on {
+                show.auto.on = on;
+                drop(show);
+                // The `midi` thread copies the settings again. The main loop writes the show to
+                // the flash, because a write needs more stack than this thread has.
+                self.state.show_rev.fetch_add(1, Ordering::Relaxed);
+                self.state.show_dirty.store(true, Ordering::Relaxed);
+            }
+        }
+        // The scene engine sends the console notes in Rules and in Auto.
+        // Clone first: `set_scenes` takes the scenes lock.
+        let mut cfg = self.values.scenes.lock().unwrap().clone();
+        if cfg.enabled != (drive != Drive::Off) {
+            cfg.enabled = !cfg.enabled;
+            self.settings.lock().unwrap().set_scenes(cfg);
+            crate::webui::scenes_changed();
+        }
     }
 
     /// Does a change of the menu with the functions of the page commands. Then the page gets the
@@ -374,17 +490,13 @@ impl Ui<'_> {
             Some(Action::Set { idx, value }) => {
                 self.settings.lock().unwrap().set(idx, &value.to_string())
             }
-            Some(Action::ToggleScenes) => {
-                // The same path as `scenes_set` of the page. Clone first: `set_scenes` takes the
-                // scenes lock.
-                let mut cfg = self.values.scenes.lock().unwrap().clone();
-                cfg.enabled = !cfg.enabled;
-                log::info!(
-                    "DMX scenes {} from the OLED",
-                    if cfg.enabled { "on" } else { "off" }
-                );
-                self.settings.lock().unwrap().set_scenes(cfg);
-                crate::webui::scenes_changed();
+            Some(Action::Drive(v)) => return self.set_drive(Drive::from_value(v.into())),
+            Some(Action::Pin(v)) => {
+                // The `midi` thread takes the pin at its next pass.
+                #[cfg(feature = "dmx")]
+                self.state.auto_pin.store(v, Ordering::Relaxed);
+                #[cfg(not(feature = "dmx"))]
+                let _ = v;
                 return;
             }
         };
@@ -420,82 +532,175 @@ fn stick<'a>(
     ))
 }
 
-/// The last change in the DMX output: channel and value.
-fn dmx_last_change(state: &State) -> Option<(u16, u8)> {
-    #[cfg(feature = "dmx")]
-    return state.dmx_status.lock().ok().and_then(|d| d.last_change);
-    #[cfg(not(feature = "dmx"))]
-    {
-        let _ = state;
-        None
-    }
+/// The autopilot values of the screen. All are empty in a build without DMX.
+#[derive(Default)]
+struct AutoView {
+    meter: Option<Meter>,
+    pinned: Option<autoblink_core_midi::tier::Tier>,
+    drop_bars: Option<u16>,
 }
 
-/// Copies the values of the screen from the state. Each lock is taken alone.
-fn snapshot(state: &State) -> Snapshot {
-    let mic = state
-        .mic_master
-        .load(std::sync::atomic::Ordering::Relaxed)
-        .then(|| *state.mic.lock().unwrap())
-        .and_then(|v| Some((v, v.grid?)));
-    let master = state.tracker.lock().unwrap().master().cloned();
-    let phrase = master.as_ref().and_then(|d| phrase(state, d)).map(|p| p.0);
-    let blinks = crate::led::blinks(state);
-    let ip = state.link.lock().unwrap().map(|l| l.ip.to_string());
+fn auto(state: &State) -> AutoView {
     #[cfg(feature = "dmx")]
-    let dmx = state
-        .dmx_status
-        .lock()
-        .ok()
-        .map(|d| (d.signal, d.in_fps, d.artnet));
-    #[cfg(not(feature = "dmx"))]
-    let dmx = None;
-    let now = state.now_ms();
-    if let Some((v, g)) = mic {
-        return Snapshot {
-            master: Some(v.device),
-            mic: true,
-            playing: true,
-            bpm: g.bpm(),
-            beat: g.current(state.now_us() as f64).0,
-            phrase: Some(format!("Mic {}", v.state.label())),
-            blinks,
-            ip,
-            dmx,
+    if let Some(a) = *state.auto_status.lock().unwrap() {
+        return AutoView {
+            meter: Some(Meter {
+                tier: a.tier,
+                spot: a.spot,
+                // A pin acts only while the autopilot drives.
+                pinned: a.on && a.pinned.is_some(),
+            }),
+            pinned: a.pinned,
+            drop_bars: a.drop_in_beats.filter(|&b| b > 0).map(|b| b.div_ceil(4)),
         };
     }
-    Snapshot {
-        master: master.as_ref().map(|d| d.num),
-        mic: false,
-        playing: master.as_ref().is_some_and(|d| d.is_playing(now)),
-        bpm: master.as_ref().map_or(0.0, |d| d.bpm),
-        beat: master.as_ref().map_or(0, |d| d.beat),
-        phrase,
-        blinks,
+    #[cfg(not(feature = "dmx"))]
+    let _ = state;
+    AutoView::default()
+}
+
+/// The names of the moves that run, each name once. Empty while the autopilot is off.
+fn moves(state: &State) -> Vec<&'static str> {
+    #[cfg_attr(not(feature = "dmx"), allow(unused_mut))]
+    let mut names = Vec::new();
+    #[cfg(feature = "dmx")]
+    {
+        use autoblink_core_dmx::MoveShape;
+        let mask = state
+            .auto_status
+            .lock()
+            .unwrap()
+            .filter(|a| a.on)
+            .map_or(0, |a| a.moves);
+        let show = state.show.lock().unwrap();
+        for (i, m) in show.auto.moves.iter().enumerate().take(32) {
+            let name = match m.shape {
+                MoveShape::Pulse => "Pulse",
+                MoveShape::Ramp => "Ramp",
+                MoveShape::Sweep => "Sweep",
+                MoveShape::Circle => "Circle",
+                MoveShape::Figure8 => "Figure8",
+                MoveShape::Chase => "Chase",
+                MoveShape::Wave => "Wave",
+                MoveShape::StrobeBurst => "Strobe",
+                MoveShape::Blackout => "Blackout",
+                MoveShape::Hold => "Hold",
+            };
+            if mask >> i & 1 != 0 && !names.contains(&name) {
+                names.push(name);
+            }
+        }
+    }
+    #[cfg(not(feature = "dmx"))]
+    let _ = state;
+    names
+}
+
+/// True while a deck or the mic gives the beat.
+fn is_playing(state: &State) -> bool {
+    let now = state.now_ms();
+    state.mic_master.load(Ordering::Relaxed)
+        || state
+            .tracker
+            .lock()
+            .unwrap()
+            .master()
+            .is_some_and(|d| d.is_playing(now))
+}
+
+/// The bucket of a phrase kind (DROP, BREAK), as the page shows it, or the rekordbox name.
+fn bucket_name(kind: PhraseKind) -> String {
+    kind.code()
+        .and_then(Event::bucket)
+        .map_or_else(|| kind.to_string(), event_name)
+}
+
+/// The Now page. Each lock is taken alone.
+fn now_view(state: &State, drive: Drive) -> Now {
+    let a = auto(state);
+    let base = Now {
+        drive,
+        meter: a.meter,
+        ..Default::default()
+    };
+    let mic = state
+        .mic_master
+        .load(Ordering::Relaxed)
+        .then(|| *state.mic.lock().unwrap())
+        .and_then(|v| Some((v, v.grid?)));
+    if let Some((v, g)) = mic {
+        // The mic gives the beat without a player, so a missing player is no fault here. The Link
+        // page still shows it.
+        return Now {
+            master: Some(v.device),
+            mic: true,
+            bpm: g.bpm(),
+            beat: g.current(state.now_us() as f64).0,
+            phrase: Some(format!("MIC {}", v.state.label().to_uppercase())),
+            ..base
+        };
+    }
+    let problem = screen::problem(crate::led::blinks(state));
+    let ip = state.link.lock().unwrap().map(|l| l.ip.to_string());
+    let Some(d) = state.tracker.lock().unwrap().master().cloned() else {
+        return Now {
+            problem,
+            ip,
+            ..base
+        };
+    };
+    let scene_phrase = state.midi.lock().unwrap().scene.phrase;
+    let (wave, phrase) = track_view(state, &d);
+    Now {
+        master: Some(d.num),
+        bpm: d.bpm,
+        beat: d.beat,
+        wave,
+        // A track without rekordbox phrases has the guess of the scene engine.
+        phrase_progress: phrase.as_ref().map(|p| p.1),
+        phrase: phrase.map(|p| p.0).or(scene_phrase.map(event_name)),
+        left_s: left_s(&d),
+        drop_bars: a.drop_bars,
+        problem,
         ip,
-        dmx,
+        ..base
     }
 }
 
-/// The phrase of deck `d` for the screen, for example "DROP 3 bars left", and its progress.
-fn phrase(state: &State, d: &Deck) -> Option<(String, f64)> {
-    let beat_count = d.beat_count?;
+/// The time to the end of the track.
+fn left_s(d: &Deck) -> Option<u32> {
+    d.track_len_ms
+        .zip(d.playhead_ms)
+        .map(|(len, pos)| len.saturating_sub(pos) / 1000)
+}
+
+/// The waveform of the track of deck `d`, and the name and the progress of its phrase.
+fn track_view(state: &State, d: &Deck) -> (Option<Wave>, Option<(String, f32)>) {
     let tracks = state.tracks.0.lock().unwrap();
-    let t = tracks
+    let Some(t) = tracks
         .get(&d.num)
-        .filter(|t| t.rekordbox_id == d.track.rekordbox_id && t.rekordbox_id != 0)?;
-    let Some(Ok(ss)) = &t.structure else {
-        return None;
+        .filter(|t| t.rekordbox_id == d.track.rekordbox_id && t.rekordbox_id != 0)
+    else {
+        return (None, None);
     };
-    let p = phrase_status(ss, beat_count)?;
-    // The page shows the buckets of the DMX scenes (DROP, BREAK), not the rekordbox kinds.
-    let name = p
-        .kind
-        .code()
-        .and_then(Event::bucket)
-        .map_or_else(|| p.kind.to_string(), event_name);
-    let text = format!("{name} {} bars left", p.beats_left.div_ceil(4));
-    Some((text, p.progress))
+    let wave = t.overview.as_ref().and_then(|o| {
+        let mut w = Wave::from_preview(&o.preview)?;
+        if let Some(len) = d.track_len_ms {
+            w.playhead = d.playhead_ms.and_then(|p| column(p, len));
+            for p in &o.phrases {
+                let drop = p.kind.code().and_then(Event::bucket) == Some(Event::Drop);
+                w.mark(p.start_ms, len, drop);
+            }
+        }
+        Some(w)
+    });
+    let phrase = match (&t.structure, d.beat_count) {
+        (Some(Ok(ss)), Some(bc)) => {
+            phrase_status(ss, bc).map(|p| (bucket_name(p.kind), p.progress as f32))
+        }
+        _ => None,
+    };
+    (wave, phrase)
 }
 
 /// The rows of the Decks page, sorted by deck number.
@@ -512,68 +717,15 @@ fn deck_rows(state: &State) -> Vec<DeckRow> {
             playing: d.is_playing(now),
             bpm: d.bpm,
             pitch: d.pitch,
+            progress: d
+                .track_len_ms
+                .filter(|&len| len > 0)
+                .zip(d.playhead_ms)
+                .map(|(len, pos)| pos as f32 / len as f32),
+            left_s: left_s(d),
         })
         .collect();
-    rows.sort_by_key(|r| r.num);
+    // The stable sort of std has a frame of 4 KB.
+    rows.sort_unstable_by_key(|r| r.num);
     rows
-}
-
-/// The track of the master deck and the progress of its phrase. Each lock is taken alone.
-fn track_info(state: &State) -> (Option<TrackInfo>, Option<f64>) {
-    let Some(d) = state.tracker.lock().unwrap().master().cloned() else {
-        return (None, None);
-    };
-    let phrase = phrase(state, &d);
-    let info = {
-        let tracks = state.tracks.0.lock().unwrap();
-        tracks
-            .get(&d.num)
-            .filter(|t| t.rekordbox_id == d.track.rekordbox_id && t.rekordbox_id != 0)
-            .and_then(|t| t.metadata.as_ref())
-            .map(|m| TrackInfo {
-                deck: d.num,
-                title: m.title.clone(),
-                artist: m.artist.clone(),
-                key: m.key.clone(),
-                left_s: d
-                    .track_len_ms
-                    .zip(d.playhead_ms)
-                    .map(|(len, pos)| len.saturating_sub(pos) / 1000),
-                phrase: phrase.as_ref().map(|p| p.0.clone()),
-            })
-    };
-    (info, phrase.map(|p| p.1))
-}
-
-fn draw(display: &mut Display<'_>, l: &Lines) {
-    let small = MonoTextStyle::new(&FONT_6X10, BinaryColor::On);
-    let large = MonoTextStyle::new(&FONT_10X20, BinaryColor::On);
-    let text = |d: &mut Display<'_>, t: &str, y: i32, style| {
-        let _ = Text::with_baseline(t, Point::new(0, y), style, Baseline::Top).draw(d);
-    };
-    text(display, &l.deck, 0, small);
-    // Four boxes for the beat in the bar. The box of the present beat is full.
-    for i in 1..=4u8 {
-        let style = if i == l.beat {
-            PrimitiveStyle::with_fill(BinaryColor::On)
-        } else {
-            PrimitiveStyle::with_stroke(BinaryColor::On, 1)
-        };
-        let x = 88 + 10 * i32::from(i - 1);
-        let _ = Rectangle::new(Point::new(x, 0), Size::new(8, 8))
-            .into_styled(style)
-            .draw(display);
-    }
-    text(display, &l.bpm, 12, large);
-    text(display, &l.phrase, 34, small);
-    text(display, &l.net, 44, small);
-    text(display, &l.dmx, 54, small);
-}
-
-fn draw_menu(display: &mut Display<'_>, text: &[String]) {
-    let small = MonoTextStyle::new(&FONT_6X10, BinaryColor::On);
-    for (row, line) in text.iter().enumerate() {
-        let y = 10 * row as i32;
-        let _ = Text::with_baseline(line, Point::new(0, y), small, Baseline::Top).draw(display);
-    }
 }

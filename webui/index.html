@@ -889,6 +889,14 @@ function onStatus(s) {
   if (dmxLast && document.activeElement !== ms && !ms.matches(':active')) { ms.value = dmxLast.master; masterPct(); }
   renderLayers();
   renderLive(s);
+  // The OLED can change the driver. A page edit that waits for its save wins.
+  if (s.auto) {
+    if (show && autoOn !== null && s.auto.on !== autoOn && !showTimer && show.auto.on !== s.auto.on) {
+      show.auto.on = s.auto.on;
+      renderAuto();
+    }
+    autoOn = s.auto.on;
+  }
   renderDrv();
   if (show) {
     const a = s.auto, k = a ? [a.on, a.tier, a.moves].join() : '';
@@ -3840,6 +3848,8 @@ function closeBtn(label, f) {
 
 function lookClose() { lookOpen = null; renderScenes(); renderLights(); }
 
+/** The value auto.on of the last status. */
+let autoOn = null;
 const drvNow = () => (show && show.auto && show.auto.on ? 'auto' : scenes && scenes.enabled ? 'manual' : 'off');
 
 /** Sets the driver of the lights: Off, Manual rules (the scene rows) or Autopilot. */

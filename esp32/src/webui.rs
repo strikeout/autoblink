@@ -725,8 +725,10 @@ fn post_show(req: &mut Request<&mut EspHttpConnection>, state: &State) -> (u16, 
     };
     show.sanitize();
     // The flash erase and write take time. The firmware holds only the store lock for them, so
-    // the `dmx` thread does not stop.
-    let saved = match state.show_store.lock().unwrap().as_mut() {
+    // the `dmx` thread does not stop. It keeps the store lock until the show in RAM is new, so
+    // that the main loop cannot write the old show over the new one.
+    let mut store = state.show_store.lock().unwrap();
+    let saved = match store.as_mut() {
         Some(store) => store.save(&show),
         None => {
             return (

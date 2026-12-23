@@ -108,6 +108,9 @@ pub struct State {
     /// the show. The `midi` thread then copies the autopilot settings again.
     #[cfg(feature = "dmx")]
     pub show_rev: AtomicU32,
+    /// True when the box changed the show in RAM. The main loop then writes it to the flash.
+    #[cfg(feature = "dmx")]
+    pub show_dirty: AtomicBool,
     /// The night memory of the autopilot. The `midi` thread puts the bytes, and the main loop
     /// writes them to NVS.
     #[cfg(feature = "dmx")]
@@ -245,6 +248,8 @@ fn run() -> anyhow::Result<()> {
         auto_status: Mutex::new(None),
         #[cfg(feature = "dmx")]
         show_rev: AtomicU32::new(0),
+        #[cfg(feature = "dmx")]
+        show_dirty: AtomicBool::new(false),
         #[cfg(feature = "dmx")]
         night: Mutex::new(None),
         mic: Mutex::new(mic::MicView::default()),
@@ -461,6 +466,17 @@ fn run() -> anyhow::Result<()> {
             let night = state.night.lock().unwrap().take();
             if let Some(bytes) = night {
                 settings.lock().unwrap().save_night(&bytes);
+            }
+            // The OLED changed the driver of the lights. The store lock comes before the show
+            // lock, as in `POST /show`. Thus the flash and the RAM hold the same show.
+            if state.show_dirty.swap(false, Ordering::Relaxed) {
+                let mut store = state.show_store.lock().unwrap();
+                let show = state.show.lock().unwrap().clone();
+                match store.as_mut().map(|s| s.save(&show)) {
+                    Some(Ok(())) => log::info!("The box saved the DMX show"),
+                    Some(Err(e)) => log::warn!("The firmware cannot save the show: {e:#}"),
+                    None => log::warn!("No show partition. A restart loses the driver change."),
+                }
             }
         }
         let mic_offset = state.mic_offset.lock().unwrap().take();
